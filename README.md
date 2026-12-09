@@ -14,8 +14,8 @@ built to learn database internals, TCP networking, concurrency and persistence.
 | 1 | In-memory storage engine | ✅ Done |
 | 2 | Lists, sets, hashes | ✅ Done |
 | 3 | Key expiration | ✅ Done |
-| 4 | TCP server | ⏳ Next |
-| 5 | RESP protocol | — |
+| 4 | TCP server | ✅ Done |
+| 5 | RESP protocol | ⏳ Next |
 | 6 | Concurrency | — |
 | 7 | Persistence | — |
 | 8 | Benchmarks | — |
@@ -40,3 +40,13 @@ built to learn database internals, TCP networking, concurrency and persistence.
 dotnet build
 dotnet test
 ```
+
+## Run the server
+
+```bash
+dotnet run --project src/MiniRedis.Server
+# listening on 127.0.0.1:6379; override with --MiniRedis:Port 6380
+```
+
+Until RESP request parsing lands (Phase 5), talk to it with any raw TCP client using inline commands,
+for example `SET greeting "hello world"` followed by Enter.

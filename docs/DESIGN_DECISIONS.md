@@ -16,6 +16,8 @@ we add a new ADR that supersedes the old one instead of rewriting history.
 | 008 | Custom binary snapshot format, not RDB | Accepted (details in Phase 7) |
 | 009 | Expanded command set for observability | Accepted |
 | 010 | Create projects just in time | Accepted |
+| 011 | Manual connection buffers before `System.IO.Pipelines` | Accepted |
+| 012 | Connection-level commands live in Server | Accepted |
 
 ---
 
@@ -110,9 +112,12 @@ maps `Reply` to `RespValue`: two identical models plus a mapper, with no benefit
 **Context.** A TCP server needs framing, a way to know where one command ends. The roadmap
 puts TCP (Phase 4) before RESP (Phase 5).
 
-**Decision.** Phase 4 supports **inline commands** (one command per line, ending with `\r\n`).
-Real Redis also accepts these, which is what `telnet` uses. Phase 5 adds RESP2 arrays of bulk strings.
-RESP3 (`HELLO 3`) is out of scope and returns an error.
+**Decision.** Phase 4 supports **inline commands** (one command per line, ending with `\n` or `\r\n`,
+with Redis's quoting rules). Real Redis also accepts these, which is what `telnet` uses. Phase 5 adds
+RESP2 arrays of bulk strings. RESP3 (`HELLO 3`) is out of scope and returns an error.
+
+**Replies are RESP from Phase 4 on.** Redis always answers in RESP, even to inline commands, so the RESP
+*writer* ships in Phase 4 and only the RESP *request parser* waits for Phase 5.
 
 **Consequences.** We learn framing twice: first the easy line-based way, then length-prefixed.
 The difference between the two is a good interview topic.
@@ -197,3 +202,31 @@ Server and Protocol in Phase 4, Persistence in Phase 7, Benchmarks in Phase 8.
 
 **Why.** Empty placeholder projects are dead code. Each project's creation comes with its
 own explanation when it actually matters. The target architecture is still documented in `ARCHITECTURE.md`.
+
+---
+
+## ADR-011: Manual connection buffers before System.IO.Pipelines
+
+**Context.** Each connection must keep partial commands between reads (TCP has no message boundaries).
+
+**Decision.** `ClientConnection` manages one `byte[]` input buffer with `_start`/`_end` indexes: it slides
+unparsed bytes to the front when the buffer is full, and doubles it when one command fills the whole buffer.
+The parser's 64 KB inline limit bounds the growth. Replies for everything parsed from one read are
+collected in an `ArrayBufferWriter<byte>` and sent with one write.
+
+**Alternatives.** `System.IO.Pipelines` (what Kestrel uses) handles buffering, pooling and backpressure for
+you, with `ReadOnlySequence<byte>` spanning multiple pooled segments. It is more efficient, but it hides
+exactly the mechanics this project exists to teach, and parsing across segments is harder to read.
+
+**Consequences.** Simple, visible code. Buffers are per connection and not pooled; a connection that once
+received a large command keeps the large buffer. Phase 8 may migrate to Pipelines and measure the gain.
+
+---
+
+## ADR-012: Connection-level commands live in Server
+
+**Decision.** `PING` and `ECHO` are pure and live in Core. `QUIT` must close *this* connection, and Core
+has no concept of a connection, so `ClientConnection` handles `QUIT` before dispatching.
+
+**Why.** Keeps Core free of networking (ARCHITECTURE.md §4.2). Future connection-scoped commands
+(`CLIENT`, `SELECT`, `HELLO`) will follow the same rule.

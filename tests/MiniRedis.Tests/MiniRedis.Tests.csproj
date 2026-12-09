@@ -18,5 +18,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\MiniRedis.Core\MiniRedis.Core.csproj" />
+    <ProjectReference Include="..\..\src\MiniRedis.Protocol\MiniRedis.Protocol.csproj" />
+    <ProjectReference Include="..\..\src\MiniRedis.Server\MiniRedis.Server.csproj" />
   </ItemGroup>
 </Project>

@@ -2,15 +2,56 @@
 
 > Filled in during Phases 4–5.
 
-## Scope (planned)
-- **Inline commands** (Phase 4): `COMMAND arg1 arg2\r\n`.
-- **RESP2** (Phase 5): requests as arrays of bulk strings; replies as simple strings,
-  errors, integers, bulk strings (including null) and arrays.
-- **Not supported:** RESP3 (`HELLO 3` returns an error), Pub/Sub push messages.
+## Scope
+- **Inline commands** (Phase 4, implemented): one command per line. See below.
+- **RESP2 replies** (Phase 4, implemented): every reply, even to inline commands.
+- **RESP2 requests** (Phase 5, planned): arrays of bulk strings, as sent by `redis-cli`.
+- **Not supported:** RESP3 (`HELLO 3`), Pub/Sub push messages.
 
-## Limits (planned)
-Maximum bulk length, maximum arguments per command, and maximum inline line length.
-These are configurable, and a violation closes the connection with an error.
+## Inline command format
+
+```text
+SET greeting "hello world"\r\n
+```
+
+| Rule | Detail |
+|---|---|
+| Line end | `\n`; a preceding `\r` is optional and stripped |
+| Separators | Space, tab, `\v`, `\f` (any amount) |
+| `"double quotes"` | Allow spaces. Escapes: `\n \r \t \b \a \\ \"` and `\xHH` |
+| `'single quotes'` | Allow spaces. Only `\'` is an escape |
+| Closing quote | Must be followed by whitespace or the end of the line |
+| Blank line | Ignored, no reply |
+
+## RESP2 reply format
+
+| Reply | Bytes |
+|---|---|
+| Simple string | `+OK\r\n` |
+| Error | `-ERR message\r\n` (any `\r`/`\n` in the message is replaced by a space) |
+| Integer | `:42\r\n` |
+| Bulk string | `$5\r\nhello\r\n` (length in bytes, then the raw bytes) |
+| Null bulk string | `$-1\r\n` |
+| Null array | `*-1\r\n` |
+| Array | `*2\r\n` followed by each element |
+
+## Limits
+
+| Limit | Value | On violation |
+|---|---|---|
+| Inline line length | 64 KB (Redis `PROTO_INLINE_MAX_SIZE`) | `-ERR Protocol error: too big inline request`, then close |
+| Unbalanced quotes | — | `-ERR Protocol error: unbalanced quotes in request`, then close |
+| Connected clients | `MiniRedis:MaxClients` (10,000) | `-ERR max number of clients reached`, then close |
+
+After a protocol error the connection is closed, because the server can no longer tell where the next command starts.
+
+## Connection commands
+
+| Command | Behaviour |
+|---|---|
+| `PING [message]` | `+PONG`, or the message as a bulk string |
+| `ECHO message` | The message as a bulk string |
+| `QUIT` | `+OK`, then the server closes the connection (handled by the server, not Core) |
 
 ## Supported commands
 

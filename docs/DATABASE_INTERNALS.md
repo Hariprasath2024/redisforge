@@ -251,7 +251,54 @@ bucket. .NET's `Dictionary` does not.
   visible across multiple keys in one command.
 
 ## 4. Execution model (Phases 4 and 6)
-*Planned:* the executor loop, atomicity, and why there are no locks in Core.
+
+### 4.1 Who runs what
+
+| Work | Runs on | Concurrency |
+|---|---|---|
+| Accepting clients | `TcpServer` accept loop | One task |
+| Reading, parsing, writing a client's bytes | One `ClientConnection` task per client | **Concurrent** across clients |
+| Executing commands, expiry cycle | `CommandExecutor` loop | **One at a time** |
+
+### 4.2 Life of a command
+
+```text
+ClientConnection                         CommandExecutor (single reader)
+  ReadAsync → bytes appended to buffer
+  parse a complete command
+  ExecuteCommandAsync(args) ─ WriteAsync ─► Channel (bounded 10,000)
+     awaits TaskCompletionSource ◄─┐         │
+                                   │         ▼
+                                   │      dispatcher.Execute(db, args)
+                                   └──── SetResult(reply)   (continuation goes to the thread pool)
+  RespWriter → output buffer
+  one WriteAsync per batch of commands
+```
+
+### 4.3 Why it is correct without locks
+
+- Only the executor loop touches `Database`, and it handles one item at a time, so commands cannot interleave.
+- The expiry timer does not touch the database: it posts a work item into the same queue.
+- `Channel<T>` publishes each item safely between threads, so whatever one work item wrote is visible to the next,
+  even if the loop resumes on a different thread-pool thread.
+
+### 4.4 Details that matter
+
+- **`RunContinuationsAsynchronously`.** Without it, `SetResult` would run the waiting connection's code (reply
+  serialization, socket write) on the executor itself. A single slow client would then stall all clients.
+- **Bounded queue.** When producers outrun the executor, `WriteAsync` waits. Memory stays bounded, and
+  pressure moves back to the clients' TCP windows (backpressure).
+- **Exception isolation.** An exception in a command completes that work item with an error. The client gets
+  `-ERR internal error`, the error is logged, and the loop continues.
+- **Cost.** Each command costs a hand-off: a work item, a closure, a `TaskCompletionSource` and a thread-pool
+  hop. This is the price of lock-free correctness, and Phase 8 measures it.
+
+### 4.5 How real Redis differs
+
+Redis runs an `epoll`/`kqueue` **event loop** on its main thread: the same thread reads sockets, parses,
+executes and writes (since Redis 6, optional I/O threads can take over reads and writes). MiniRedis
+separates I/O (many async tasks) from execution (one loop) with a queue in between. The core guarantee is
+the same: commands execute one at a time.
 
 ## 5. Persistence (Phase 7)
 *Planned:* snapshot format, crash safety, recovery.

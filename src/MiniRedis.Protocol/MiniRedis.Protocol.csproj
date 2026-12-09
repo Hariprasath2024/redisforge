@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Bytes <-> commands and replies. References Core only for the Reply model (ADR-004).
+    Knows nothing about sockets: it works on buffers, so it is testable without a network.
+  -->
+  <ItemGroup>
+    <ProjectReference Include="..\MiniRedis.Core\MiniRedis.Core.csproj" />
+  </ItemGroup>
+</Project>

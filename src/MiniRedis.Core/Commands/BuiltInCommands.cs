@@ -1,3 +1,4 @@
+using MiniRedis.Core.Commands.Connection;
 using MiniRedis.Core.Commands.Expiration;
 using MiniRedis.Core.Commands.Hashes;
 using MiniRedis.Core.Commands.Keys;
@@ -14,6 +15,10 @@ public static class BuiltInCommands
 {
     public static IReadOnlyList<ICommand> All { get; } =
     [
+        // Connection (QUIT is handled by the server: Core knows nothing about connections)
+        new PingCommand(),
+        new EchoCommand(),
+
         // Strings
         new GetCommand(),
         new SetCommand(),
