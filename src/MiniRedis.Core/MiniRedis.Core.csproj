@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Core has NO project references and NO NuGet packages (ARCHITECTURE.md §4.3).
+    TargetFramework, Nullable, etc. come from Directory.Build.props.
+  -->
+</Project>

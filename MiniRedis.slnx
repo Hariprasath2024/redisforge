@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/MiniRedis.Core/MiniRedis.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/MiniRedis.Tests/MiniRedis.Tests.csproj" />
+  </Folder>
+</Solution>
