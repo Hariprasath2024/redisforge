@@ -1,0 +1,184 @@
+# Design Decisions (ADRs)
+
+Each entry is an **Architecture Decision Record**: the context, the decision, the
+alternatives we rejected, and the consequences we accept. When a decision changes,
+we add a new ADR that supersedes the old one instead of rewriting history.
+
+| ADR | Decision | Status |
+|---|---|---|
+| 001 | Target .NET 10 (LTS) | Accepted |
+| 002 | Single-threaded command execution | Accepted |
+| 003 | Binary-safe keys and values | Accepted |
+| 004 | Core returns a protocol-neutral `Reply` model | Accepted |
+| 005 | Inline protocol in Phase 4, RESP2 in Phase 5 | Accepted |
+| 006 | Separate expiry table + `TimeProvider` | Accepted (details in Phase 3) |
+| 007 | One class per command, explicit registration | Accepted |
+| 008 | Custom binary snapshot format, not RDB | Accepted (details in Phase 7) |
+| 009 | Expanded command set for observability | Accepted |
+| 010 | Create projects just in time | Accepted |
+
+---
+
+## ADR-001: Target .NET 10 (LTS)
+
+**Context.** The original brief said .NET 8. .NET 8 LTS reached end of support on
+10 November 2026. This is a portfolio project, so an unsupported runtime is a visible flaw.
+
+**Decision.** Target `net10.0`. Pin the SDK with `global.json` (`rollForward: latestFeature`).
+
+**Alternatives.** .NET 8: unsupported. .NET 9: Standard Term Support, a shorter window.
+
+**Consequences.** Every API in the brief exists unchanged. We also gain newer features,
+such as `System.Threading.Lock` and `Dictionary` alternate lookups, which we may use in Phase 8.
+Tests use xUnit v3 (4.x), which runs on **Microsoft.Testing.Platform**. The .NET 10 SDK requires
+opting in to it for `dotnet test`, which `global.json` does (`"test": { "runner": "Microsoft.Testing.Platform" }`).
+
+---
+
+## ADR-002: Single-threaded command execution
+
+**Context.** Phase 3 adds a background expiry job, and Phase 4 adds many clients. Both
+touch the keyspace concurrently. We need a concurrency model *before* writing that code.
+
+**Decision.** Connection tasks parse requests concurrently, then push each command,
+with a `TaskCompletionSource<Reply>`, into a `Channel<T>`. **One consumer loop**
+executes commands sequentially against a plain, non-thread-safe `Database`.
+Background jobs (expiry, snapshots) are posted into the same channel.
+
+**Alternatives considered.**
+
+| Option | Pros | Cons |
+|---|---|---|
+| **A. Single executor (chosen)** | Every command is atomic for free; no locks in Core; easy to reason about; mirrors Redis | One core does all execution; a hand-off cost per command; a slow command (`KEYS *` on 1M keys) blocks everyone |
+| B. One global lock | Simple | Lock contention under load; still need care with async code (you cannot `await` inside `lock`) |
+| C. `ConcurrentDictionary` + per-key locks | Parallel execution on many cores | `ConcurrentDictionary` makes *single operations* atomic, not *commands*. `LPUSH` on a shared `List<T>`, check-then-act (`SET NX`), expiry races and multi-key commands (`DEL a b c`) all need extra locking. Many subtle bugs |
+
+**Consequences.**
+- `Database` and every data structure in Core are intentionally **not** thread-safe. This is documented on the types.
+- The executor loop is *logically* single-threaded: commands run one after another,
+  but not necessarily on the same OS thread. The channel's internal synchronization
+  guarantees memory visibility between consecutive commands.
+- The `TaskCompletionSource` must be created with `TaskCreationOptions.RunContinuationsAsynchronously`.
+  Otherwise the executor would run the client's socket write *inline*, so one slow client stalls everyone.
+- Phase 6 implements option B or C as an experiment and benchmarks it against A.
+
+**Redis comparison.** Redis executes commands on one main thread. Since Redis 6 it can
+optionally use I/O threads for socket reads and writes. Our design is the same idea at a high level,
+implemented with .NET tasks instead of an `epoll` event loop.
+
+---
+
+## ADR-003: Binary-safe keys and values
+
+**Context.** Redis keys and values are byte sequences ("binary-safe strings"). A client
+can store an image or a protobuf as a value.
+
+**Decision.** Values are stored as `byte[]`. Keys are a `readonly struct RedisKey`
+that owns a private `byte[]` and implements `IEquatable<RedisKey>`:
+- equality = byte-by-byte comparison (`ReadOnlySpan<byte>.SequenceEqual`);
+- hashing = `HashCode.AddBytes(...)`, which is **randomized per process** and protects against
+  hash-flooding attacks.
+
+**Alternatives.** `string` keys: simpler, but lossy for invalid UTF-8 and not how Redis works.
+Raw `byte[]` keys with a custom comparer: works, but a caller could mutate the array after
+inserting it, which silently corrupts the dictionary (the stored hash no longer matches the contents).
+
+**Consequences.** Tests and logs need helpers to convert to and from UTF-8 strings. A copy is made
+when a key enters the store. This copy is the price of immutability.
+
+---
+
+## ADR-004: Core returns a protocol-neutral Reply model
+
+**Context.** Commands must produce output. Where does RESP encoding happen?
+
+**Decision.** Core defines a small `Reply` model: `SimpleString`, `Error`, `Integer`,
+`BulkString`, `Null`, `Array`. Handlers return `Reply`. Protocol references Core and
+turns a `Reply` into bytes.
+
+**Alternatives.** (1) Handlers write RESP bytes directly: fast, but Core becomes untestable without
+parsing bytes, and Core is welded to one protocol. (2) Protocol defines its own `RespValue`, and Server
+maps `Reply` to `RespValue`: two identical models plus a mapper, with no benefit.
+
+**Consequences.** Unit tests assert on `Reply` objects, not on byte strings. The model is
+*shaped like* RESP2 because those are the reply kinds Redis has, but it contains no framing or bytes.
+
+---
+
+## ADR-005: Inline protocol in Phase 4, RESP2 in Phase 5
+
+**Context.** A TCP server needs framing, a way to know where one command ends. The roadmap
+puts TCP (Phase 4) before RESP (Phase 5).
+
+**Decision.** Phase 4 supports **inline commands** (one command per line, ending with `\r\n`).
+Real Redis also accepts these, which is what `telnet` uses. Phase 5 adds RESP2 arrays of bulk strings.
+RESP3 (`HELLO 3`) is out of scope and returns an error.
+
+**Consequences.** We learn framing twice: first the easy line-based way, then length-prefixed.
+The difference between the two is a good interview topic.
+
+---
+
+## ADR-006: Separate expiry table + TimeProvider
+
+**Context.** Keys can have a TTL. Expiry must be deterministic in tests.
+
+**Decision (outline; finalized in Phase 3).**
+- Like Redis, store expiry in a **second dictionary** `RedisKey → absolute Unix time in ms`.
+  Keys without a TTL cost nothing extra, and the active expiry cycle can sample only keys that have a TTL.
+- **Lazy expiry:** every key access checks the deadline first.
+- **Active expiry:** a periodic job posted to the executor removes expired keys.
+  We will compare Redis's random-sampling approach with a `PriorityQueue` min-heap.
+- All time comes from an injected `TimeProvider`. Tests use `FakeTimeProvider` instead of `Thread.Sleep`.
+
+**Open question for Phase 3.** `PriorityQueue<TElement,TPriority>` cannot remove or update an
+element. Changing a TTL therefore leaves a stale heap entry, which must be detected and skipped when popped.
+
+---
+
+## ADR-007: One class per command, explicit registration
+
+**Decision.** Each command is a small class implementing `ICommand` (name, arity, `Execute`).
+A `CommandDispatcher` holds a case-insensitive `Dictionary<string, ICommand>`, filled by an
+explicit list in one place.
+
+**Alternatives.** A giant `switch`: fast and simple at first, but it grows to over 1,000 lines and every
+change touches it. Reflection or attribute scanning: "magic", hard to debug and trim-unfriendly.
+
+**Consequences.** Each command is independently testable. Adding a command means adding one class and one registration line.
+Arity follows the Redis convention: a positive value is an exact count, and a negative value is a minimum count.
+
+---
+
+## ADR-008: Custom binary snapshot format, not RDB
+
+**Decision (outline; finalized in Phase 7).** A versioned binary format: a magic header and version,
+then length-prefixed entries (type, key, value, optional expiry), then a CRC32 trailer. It is written to a
+temporary file, flushed to disk, then atomically renamed over the old snapshot.
+
+**Alternatives.** JSON: not binary-safe without base64, large and slow. Real RDB: complex
+(encodings, compression), and compatibility is not a goal. MessagePack: adds a dependency and hides the learning.
+
+**Open question for Phase 7.** Redis uses `fork()` and copy-on-write to snapshot without
+blocking. .NET cannot fork, so we will compare: block during the save, deep-copy then write in the
+background, or immutable data structures.
+
+---
+
+## ADR-009: Expanded command set for observability
+
+**Context.** The brief's Phase 2 had write-only commands for some types (for example, `SADD` without `SMEMBERS`).
+
+**Decision.** Add `LRANGE`, `LLEN`, `SMEMBERS`, `SISMEMBER`, `HGETALL`, `HDEL`, `TYPE` (Phase 2),
+`PTTL` (Phase 3), and `PING`, `ECHO`, `QUIT` (Phase 4). `redis-cli` needs `PING` and sends `COMMAND DOCS`
+at startup, so `COMMAND` will return a well-formed reply or error (verified in Phase 5).
+
+---
+
+## ADR-010: Create projects just in time
+
+**Decision.** Create each project in the phase that first needs it: Core and Tests in Phase 1,
+Server and Protocol in Phase 4, Persistence in Phase 7, Benchmarks in Phase 8.
+
+**Why.** Empty placeholder projects are dead code. Each project's creation comes with its
+own explanation when it actually matters. The target architecture is still documented in `ARCHITECTURE.md`.
