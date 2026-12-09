@@ -43,6 +43,9 @@ public sealed record ErrorReply(string Message) : Reply
 
     public static ErrorReply WrongArity(string commandName) =>
         new($"ERR wrong number of arguments for '{commandName.ToLowerInvariant()}' command");
+
+    public static ErrorReply InvalidExpireTime(string commandName) =>
+        new($"ERR invalid expire time in '{commandName.ToLowerInvariant()}' command");
 }
 
 /// <summary>A signed 64-bit integer, for counts, lengths and booleans (0/1).</summary>

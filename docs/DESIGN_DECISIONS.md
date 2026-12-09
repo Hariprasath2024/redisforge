@@ -11,7 +11,7 @@ we add a new ADR that supersedes the old one instead of rewriting history.
 | 003 | Binary-safe keys and values | Accepted |
 | 004 | Core returns a protocol-neutral `Reply` model | Accepted |
 | 005 | Inline protocol in Phase 4, RESP2 in Phase 5 | Accepted |
-| 006 | Separate expiry table + `TimeProvider` | Accepted (details in Phase 3) |
+| 006 | Separate expiry table, min-heap active expiry, `TimeProvider` | Accepted |
 | 007 | One class per command, explicit registration | Accepted |
 | 008 | Custom binary snapshot format, not RDB | Accepted (details in Phase 7) |
 | 009 | Expanded command set for observability | Accepted |
@@ -123,16 +123,31 @@ The difference between the two is a good interview topic.
 
 **Context.** Keys can have a TTL. Expiry must be deterministic in tests.
 
-**Decision (outline; finalized in Phase 3).**
-- Like Redis, store expiry in a **second dictionary** `RedisKey → absolute Unix time in ms`.
-  Keys without a TTL cost nothing extra, and the active expiry cycle can sample only keys that have a TTL.
-- **Lazy expiry:** every key access checks the deadline first.
-- **Active expiry:** a periodic job posted to the executor removes expired keys.
-  We will compare Redis's random-sampling approach with a `PriorityQueue` min-heap.
-- All time comes from an injected `TimeProvider`. Tests use `FakeTimeProvider` instead of `Thread.Sleep`.
+**Decision (finalized in Phase 3).**
+- Like Redis, store expiry in a **second dictionary**, `RedisKey → absolute Unix time in ms`.
+  Keys without a TTL cost nothing extra. Deadlines are absolute and use the wall clock, so they
+  survive a restart (Phase 7).
+- **Lazy expiry:** `Database.TryGet`/`ContainsKey`/`Remove` check the deadline first and delete expired
+  keys. `Keys` skips them. Every command gets correct TTL behaviour without changing any command.
+- **Active expiry with a min-heap**, `PriorityQueue<RedisKey, long>`. `RemoveExpiredKeys(maxEntries)` pops
+  due entries soonest-first, under a work budget. In Phase 4 a timer posts it to the executor.
+- **Stale entries** (the TTL was changed, the key was persisted or deleted) are handled by lazy deletion: a popped
+  entry acts only if its deadline equals the key's *current* deadline in the expiry dictionary.
+- **Compaction:** when the heap holds more than 1,024 entries and more than 2× the live TTL count,
+  rebuild it from the expiry dictionary in O(n). That's O(1) amortized, and keeps memory bounded.
+- All time comes from an injected `TimeProvider`. Tests use `FakeTimeProvider`.
 
-**Open question for Phase 3.** `PriorityQueue<TElement,TPriority>` cannot remove or update an
-element. Changing a TTL therefore leaves a stale heap entry, which must be detected and skipped when popped.
+**Alternatives.**
+
+| Option | Pros | Cons |
+|---|---|---|
+| **Min-heap + lazy deletion (chosen)** | Deterministic: always removes the soonest-due key first. O(log n) per TTL change. Testable | Stale entries need compaction. Updating a TTL costs O(log n) instead of O(1) |
+| Redis-style random sampling | No extra structure per TTL. Self-tuning | .NET `Dictionary` cannot pick a random entry, so it needs an extra indexable array of TTL keys. Probabilistic, so harder to test |
+| `SortedSet<(deadline, key)>` | Real removal, so no stale entries | Allocates a tree node per entry, and needs a total order on `RedisKey` to break ties |
+| Hashed timing wheel (Kafka, Netty) | O(1) insert and remove | Fixed time resolution. Complex for long TTLs (needs hierarchical wheels) |
+
+**Consequence.** Expiry needs no locking at all: lazy checks run inside commands, and the active
+cycle runs *between* commands on the same executor (ADR-002).
 
 ---
 

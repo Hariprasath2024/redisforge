@@ -17,7 +17,10 @@ These are configurable, and a violation closes the connection with an error.
 | Command | Since | Differences from Redis |
 |---|---|---|
 | `GET key` | Phase 1 | — |
-| `SET key value [NX\|XX]` | Phase 1 | `EX`/`PX`/`KEEPTTL` planned for Phase 3. `GET`, `EXAT`, `PXAT` not supported |
+| `SET key value [NX\|XX] [EX s\|PX ms\|KEEPTTL]` | Phase 1, 3 | `GET`, `EXAT`, `PXAT` not supported |
+| `EXPIRE key seconds`, `PEXPIRE key ms` | Phase 3 | Redis 7 options `NX`/`XX`/`GT`/`LT` not supported (arity error) |
+| `TTL key`, `PTTL key` | Phase 3 | — |
+| `PERSIST key` | Phase 3 | — |
 | `APPEND key value` | Phase 2 | — |
 | `LPUSH` / `RPUSH key element [element ...]` | Phase 2 | — |
 | `LPOP` / `RPOP key [count]` | Phase 2 | — |
@@ -42,4 +45,5 @@ These are configurable, and a violation closes the connection with an error.
 | Wrong value type | `WRONGTYPE Operation against a key holding the wrong kind of value` |
 | Not an integer (strict: no `+`, spaces or leading zeros) | `ERR value is not an integer or out of range` |
 | Negative count (`LPOP k -1`) | `ERR value is out of range, must be positive` |
+| TTL ≤ 0 in `SET`, or a TTL that overflows | `ERR invalid expire time in 'set' command` (or `'expire'`, `'pexpire'`) |
 | String over 512 MB | `ERR string exceeds maximum allowed size (proto-max-bulk-len)` |

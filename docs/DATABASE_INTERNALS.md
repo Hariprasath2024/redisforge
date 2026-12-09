@@ -168,7 +168,87 @@ MiniRedis uses one encoding per type: simpler, faster for large collections, and
 small ones. We will measure that gap in Phase 8.
 
 ## 3. Expiration (Phase 3)
-*Planned:* expiry table, lazy vs active expiry, heap vs sampling, clocks.
+
+### 3.1 Data structures
+
+```text
+_keyspace     Dictionary<RedisKey, RedisObject>    every key
+_expires      Dictionary<RedisKey, long>           only keys WITH a TTL → deadline (Unix ms)
+_expiryQueue  PriorityQueue<RedisKey, long>        min-heap ordered by deadline (may hold stale entries)
+```
+
+A key is expired when `now > deadline`. `EXPIRE` with a deadline that is not in the future (`deadline ≤ now`)
+deletes immediately. Both rules match Redis.
+
+### 3.2 Lazy expiry: correctness
+
+Every read goes through `Database`, which checks the deadline before answering:
+
+```text
+TryGet(key)
+  ├─ no TTLs at all? → fast path, skip the check
+  ├─ deadline passed? → delete key and its TTL, report "missing"
+  └─ otherwise       → normal lookup
+```
+
+On its own, lazy expiry **leaks memory**: a key that is never read again is never deleted.
+The test `Lazy_expiry_alone_does_not_reclaim_memory` demonstrates this.
+
+### 3.3 Active expiry: reclaiming memory
+
+```text
+RemoveExpiredKeys(budget):
+  while budget left AND heap.min.deadline < now:
+      pop (key, deadline)
+      if _expires[key] == deadline:  delete key        ← live entry
+      else:                          ignore            ← stale entry
+  compact heap if mostly stale
+```
+
+**Why check `_expires[key] == deadline`?** `EXPIRE k 10` followed by `EXPIRE k 100` leaves two heap
+entries. When the 10-second one pops, the key's current deadline is +100 s, so the entry is stale and the
+key must survive. The same check covers `PERSIST` (no entry in `_expires`), `DEL`, and a key that was deleted and recreated.
+
+**Work budget.** The executor is single-threaded, so a cycle that deleted 1 million keys at once would freeze
+every client. The budget bounds each cycle, and the next cycle continues.
+
+**Compaction.** Each `EXPIRE` adds a heap entry. A client that refreshes a session TTL on every request
+would grow the heap forever. When stale entries outnumber live ones (and the heap holds more than 1,024 entries),
+the heap is rebuilt from `_expires` with `EnqueueRange`, which uses bottom-up heapify in O(n).
+
+### 3.4 Complexity
+
+| Operation | Cost |
+|---|---|
+| Lazy check on every access | O(1) average (one extra hash lookup, skipped when no TTLs exist) |
+| `EXPIRE` / `SET ... EX` | O(log n) heap insert, plus O(1) amortized compaction |
+| `TTL` / `PTTL` / `PERSIST` | O(1) |
+| Active cycle | O(k log n) for k examined entries |
+
+### 3.5 How real Redis differs
+
+Redis does not keep a heap. Its active cycle runs about 10 times a second and **samples**: it picks 20 random
+keys from the `expires` dictionary, deletes the expired ones, and repeats if more than 25% were expired, within a
+CPU-time budget. The result is that at most about 25% of the memory used by keys with a TTL is held by
+already-expired keys. Redis can sample cheaply because its own hash table supports picking a random
+bucket. .NET's `Dictionary` does not.
+
+| | MiniRedis (heap) | Redis (sampling) |
+|---|---|---|
+| Finds the expired keys | Exactly, soonest first | Probabilistically |
+| Extra memory per TTL | One heap entry (plus stale entries until compaction) | None |
+| TTL update cost | O(log n) | O(1) |
+
+### 3.6 Clocks and races
+
+- **Wall clock.** Deadlines are Unix time, so they survive a restart. If the system clock jumps backwards,
+  keys live longer; if it jumps forwards, many keys expire at once. Redis has the same property.
+- **No races.** In a multithreaded store, the expirer could delete a key between a client's "is it alive?"
+  check and its read, or delete a value that a client had just set again. Here, lazy checks run inside the
+  command, and the active cycle runs *between* commands on the same executor, so neither interleaving can happen.
+- **Not done (yet):** Redis 7 freezes "now" once per command, so a key cannot expire halfway through a
+  multi-key command. Our commands read the clock on each access. The difference is microseconds, and only
+  visible across multiple keys in one command.
 
 ## 4. Execution model (Phases 4 and 6)
 *Planned:* the executor loop, atomicity, and why there are no locks in Core.

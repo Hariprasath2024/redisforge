@@ -1,3 +1,4 @@
+using MiniRedis.Core.Commands.Expiration;
 using MiniRedis.Core.Commands.Hashes;
 using MiniRedis.Core.Commands.Keys;
 using MiniRedis.Core.Commands.Lists;
@@ -43,5 +44,12 @@ public static class BuiltInCommands
         new ExistsCommand(),
         new KeysCommand(),
         new TypeCommand(),
+
+        // Expiration
+        new ExpireCommand("EXPIRE", TimeUnit.Seconds),
+        new ExpireCommand("PEXPIRE", TimeUnit.Milliseconds),
+        new TtlCommand("TTL", TimeUnit.Seconds),
+        new TtlCommand("PTTL", TimeUnit.Milliseconds),
+        new PersistCommand(),
     ];
 }
