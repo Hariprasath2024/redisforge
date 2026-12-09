@@ -12,8 +12,8 @@ built to learn database internals, TCP networking, concurrency and persistence.
 |---|---|---|
 | 0 | System design | ✅ Done |
 | 1 | In-memory storage engine | ✅ Done |
-| 2 | Lists, sets, hashes | ⏳ Next |
-| 3 | Key expiration | — |
+| 2 | Lists, sets, hashes | ✅ Done |
+| 3 | Key expiration | ⏳ Next |
 | 4 | TCP server | — |
 | 5 | RESP protocol | — |
 | 6 | Concurrency | — |

@@ -1,24 +1,17 @@
-using MiniRedis.Core.Commands;
 using MiniRedis.Core.Replies;
-using MiniRedis.Core.Storage;
 using static MiniRedis.Tests.TestHelpers;
 
 namespace MiniRedis.Tests.Commands;
 
-public sealed class KeyCommandTests
+public sealed class KeyCommandTests : CommandTestBase
 {
-    private readonly Database _db = new();
-    private readonly CommandDispatcher _dispatcher = new(BuiltInCommands.All);
-
-    private Reply Run(params string[] args) => _dispatcher.Execute(_db, Args(args));
-
     [Fact]
     public void Del_returns_number_of_keys_removed()
     {
         Run("SET", "a", "1");
         Run("SET", "b", "2");
 
-        Assert.Equal(new IntegerReply(2), Run("DEL", "a", "b", "missing"));
+        Assert.Equal(Int(2), Run("DEL", "a", "b", "missing"));
         Assert.Equal(NullReply.Instance, Run("GET", "a"));
     }
 
@@ -27,7 +20,18 @@ public sealed class KeyCommandTests
     {
         Run("SET", "a", "1");
 
-        Assert.Equal(new IntegerReply(1), Run("DEL", "a", "a"));
+        Assert.Equal(Int(1), Run("DEL", "a", "a"));
+    }
+
+    [Fact]
+    public void Del_removes_keys_of_any_type()
+    {
+        Run("RPUSH", "list", "x");
+        Run("SADD", "set", "x");
+        Run("HSET", "hash", "f", "v");
+
+        Assert.Equal(Int(3), Run("DEL", "list", "set", "hash"));
+        Assert.Empty(Strings(Run("KEYS", "*")));
     }
 
     [Fact]
@@ -35,9 +39,9 @@ public sealed class KeyCommandTests
     {
         Run("SET", "a", "1");
 
-        Assert.Equal(new IntegerReply(2), Run("EXISTS", "a", "a"));
-        Assert.Equal(new IntegerReply(1), Run("EXISTS", "a", "missing"));
-        Assert.Equal(new IntegerReply(0), Run("EXISTS", "missing"));
+        Assert.Equal(Int(2), Run("EXISTS", "a", "a"));
+        Assert.Equal(Int(1), Run("EXISTS", "a", "missing"));
+        Assert.Equal(Int(0), Run("EXISTS", "missing"));
     }
 
     [Fact]
@@ -47,17 +51,32 @@ public sealed class KeyCommandTests
         Run("SET", "user:2", "b");
         Run("SET", "order:1", "c");
 
-        Assert.Equal(["user:1", "user:2"], SortedStrings(Run("KEYS", "user:*")));
-        Assert.Equal(["order:1", "user:1"], SortedStrings(Run("KEYS", "*:1")));
-        Assert.Equal(["order:1", "user:1", "user:2"], SortedStrings(Run("KEYS", "*")));
+        Assert.Equal(new[] { "user:1", "user:2" }, SortedStrings(Run("KEYS", "user:*")));
+        Assert.Equal(new[] { "order:1", "user:1" }, SortedStrings(Run("KEYS", "*:1")));
+        Assert.Equal(new[] { "order:1", "user:1", "user:2" }, SortedStrings(Run("KEYS", "*")));
     }
 
     [Fact]
     public void Keys_with_no_match_returns_empty_array()
     {
-        Run("SET", "a", "1");
+        Assert.Empty(Strings(Run("KEYS", "*")));
 
-        Assert.Empty(SortedStrings(Run("KEYS", "zzz*")));
-        Assert.Empty(SortedStrings(new CommandDispatcher(BuiltInCommands.All).Execute(new Database(), Args("KEYS", "*"))));
+        Run("SET", "a", "1");
+        Assert.Empty(Strings(Run("KEYS", "zzz*")));
+    }
+
+    [Fact]
+    public void Type_reports_the_value_type()
+    {
+        Run("SET", "s", "v");
+        Run("RPUSH", "l", "v");
+        Run("SADD", "st", "v");
+        Run("HSET", "h", "f", "v");
+
+        Assert.Equal(new SimpleStringReply("string"), Run("TYPE", "s"));
+        Assert.Equal(new SimpleStringReply("list"), Run("TYPE", "l"));
+        Assert.Equal(new SimpleStringReply("set"), Run("TYPE", "st"));
+        Assert.Equal(new SimpleStringReply("hash"), Run("TYPE", "h"));
+        Assert.Equal(new SimpleStringReply("none"), Run("TYPE", "missing"));
     }
 }

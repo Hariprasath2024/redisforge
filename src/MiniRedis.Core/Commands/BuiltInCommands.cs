@@ -1,4 +1,7 @@
+using MiniRedis.Core.Commands.Hashes;
 using MiniRedis.Core.Commands.Keys;
+using MiniRedis.Core.Commands.Lists;
+using MiniRedis.Core.Commands.Sets;
 using MiniRedis.Core.Commands.Strings;
 
 namespace MiniRedis.Core.Commands;
@@ -13,10 +16,32 @@ public static class BuiltInCommands
         // Strings
         new GetCommand(),
         new SetCommand(),
+        new AppendCommand(),
+
+        // Lists
+        new ListPushCommand("LPUSH", ListEnd.Head),
+        new ListPushCommand("RPUSH", ListEnd.Tail),
+        new ListPopCommand("LPOP", ListEnd.Head),
+        new ListPopCommand("RPOP", ListEnd.Tail),
+        new LRangeCommand(),
+        new LLenCommand(),
+
+        // Sets
+        new SAddCommand(),
+        new SRemCommand(),
+        new SMembersCommand(),
+        new SIsMemberCommand(),
+
+        // Hashes
+        new HSetCommand(),
+        new HGetCommand(),
+        new HDelCommand(),
+        new HGetAllCommand(),
 
         // Generic key commands
         new DelCommand(),
         new ExistsCommand(),
         new KeysCommand(),
+        new TypeCommand(),
     ];
 }

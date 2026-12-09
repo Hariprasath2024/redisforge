@@ -12,10 +12,15 @@ internal static class TestHelpers
 
     public static BulkStringReply Bulk(string text) => new(Encoding.UTF8.GetBytes(text));
 
-    /// <summary>Extracts an array reply's bulk strings as sorted text (KEYS order is unspecified).</summary>
-    public static string[] SortedStrings(Reply reply) =>
+    public static IntegerReply Int(long value) => new(value);
+
+    /// <summary>An array reply's bulk strings as text, in reply order.</summary>
+    public static string[] Strings(Reply reply) =>
         Assert.IsType<ArrayReply>(reply).Items
-            .Select(item => Encoding.UTF8.GetString(Assert.IsType<BulkStringReply>(item).Value))
-            .Order(StringComparer.Ordinal)
+            .Select(item => Encoding.UTF8.GetString(Assert.IsType<BulkStringReply>(item).Value.Span))
             .ToArray();
+
+    /// <summary>Same as <see cref="Strings"/>, sorted: for replies whose order is unspecified (KEYS, SMEMBERS).</summary>
+    public static string[] SortedStrings(Reply reply) =>
+        Strings(reply).Order(StringComparer.Ordinal).ToArray();
 }

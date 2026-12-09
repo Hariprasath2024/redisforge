@@ -1,22 +1,13 @@
 using MiniRedis.Core;
-using MiniRedis.Core.Commands;
 using MiniRedis.Core.Replies;
 using MiniRedis.Core.Storage;
 using static MiniRedis.Tests.TestHelpers;
 
 namespace MiniRedis.Tests.Commands;
 
-public sealed class StringCommandTests
+public sealed class StringCommandTests : CommandTestBase
 {
-    // xUnit creates a NEW instance of this class for every test,
-    // so each test gets a fresh, empty database: tests cannot affect each other.
-    private readonly Database _db = new();
-    private readonly CommandDispatcher _dispatcher = new(BuiltInCommands.All);
-
-    private Reply Run(params string[] args) => _dispatcher.Execute(_db, Args(args));
-
-    /// <summary>A value type that is not a string, to test WRONGTYPE before Phase 2 adds real ones.</summary>
-    private sealed class OtherTypeObject : RedisObject;
+    // ---------- GET / SET ----------
 
     [Fact]
     public void Get_returns_what_set_stored()
@@ -44,7 +35,7 @@ public sealed class StringCommandTests
     public void Values_are_binary_safe()
     {
         byte[] binary = [0x00, 0xFF, 0x0D, 0x0A, 0x80]; // NUL, invalid UTF-8, \r\n
-        _dispatcher.Execute(_db, [[.. "SET"u8], [.. "bin"u8], binary]);
+        RunBytes([.. "SET"u8], [.. "bin"u8], binary);
 
         Assert.Equal(new BulkStringReply(binary), Run("GET", "bin"));
     }
@@ -91,7 +82,7 @@ public sealed class StringCommandTests
     [Fact]
     public void Get_on_non_string_returns_wrongtype()
     {
-        _db.Set(RedisKey.FromString("k"), new OtherTypeObject());
+        Run("LPUSH", "k", "x");
 
         Assert.Equal(ErrorReply.WrongType, Run("GET", "k"));
     }
@@ -99,9 +90,78 @@ public sealed class StringCommandTests
     [Fact]
     public void Set_replaces_a_value_of_any_type()
     {
-        _db.Set(RedisKey.FromString("k"), new OtherTypeObject());
+        Run("LPUSH", "k", "x");
 
         Assert.Equal(Reply.Ok, Run("SET", "k", "now-a-string"));
         Assert.Equal(Bulk("now-a-string"), Run("GET", "k"));
+    }
+
+    // ---------- APPEND ----------
+
+    [Fact]
+    public void Append_creates_missing_key_and_returns_length()
+    {
+        Assert.Equal(Int(5), Run("APPEND", "k", "Hello"));
+        Assert.Equal(Bulk("Hello"), Run("GET", "k"));
+    }
+
+    [Fact]
+    public void Append_extends_existing_string()
+    {
+        Run("SET", "k", "Hello");
+
+        Assert.Equal(Int(11), Run("APPEND", "k", " World"));
+        Assert.Equal(Bulk("Hello World"), Run("GET", "k"));
+    }
+
+    [Fact]
+    public void Append_empty_value_keeps_string_unchanged()
+    {
+        Run("SET", "k", "abc");
+
+        Assert.Equal(Int(3), Run("APPEND", "k", ""));
+        Assert.Equal(Bulk("abc"), Run("GET", "k"));
+    }
+
+    [Fact]
+    public void Append_on_non_string_returns_wrongtype()
+    {
+        Run("SADD", "k", "member");
+
+        Assert.Equal(ErrorReply.WrongType, Run("APPEND", "k", "x"));
+    }
+
+    [Fact]
+    public void Many_appends_produce_correct_content_with_few_reallocations()
+    {
+        var capacities = new HashSet<int>();
+        for (int i = 0; i < 1_000; i++)
+        {
+            Run("APPEND", "k", "x");
+            Assert.True(Db.TryGet(RedisKey.FromString("k"), out var value));
+            capacities.Add(((RedisString)value).Capacity);
+        }
+
+        Assert.Equal(Bulk(new string('x', 1_000)), Run("GET", "k"));
+
+        // Doubling means about log2(1000) ≈ 10 distinct buffer sizes, not 1000.
+        Assert.True(capacities.Count <= 12, $"Too many reallocations: {capacities.Count}");
+    }
+
+    [Fact]
+    public void Earlier_get_reply_is_not_changed_by_later_appends()
+    {
+        // GET hands out a slice of the internal buffer without copying.
+        // This proves later appends (with and without reallocation) never overwrite that slice.
+        Run("SET", "k", "abc");
+        var before = Run("GET", "k");
+
+        Run("APPEND", "k", "def"); // reallocates (initial buffer has no spare room)
+        var middle = Run("GET", "k");
+        Run("APPEND", "k", "ghi"); // writes into spare capacity, in place
+
+        Assert.Equal(Bulk("abc"), before);
+        Assert.Equal(Bulk("abcdef"), middle);
+        Assert.Equal(Bulk("abcdefghi"), Run("GET", "k"));
     }
 }

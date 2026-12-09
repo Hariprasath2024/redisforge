@@ -18,6 +18,16 @@ These are configurable, and a violation closes the connection with an error.
 |---|---|---|
 | `GET key` | Phase 1 | — |
 | `SET key value [NX\|XX]` | Phase 1 | `EX`/`PX`/`KEEPTTL` planned for Phase 3. `GET`, `EXAT`, `PXAT` not supported |
+| `APPEND key value` | Phase 2 | — |
+| `LPUSH` / `RPUSH key element [element ...]` | Phase 2 | — |
+| `LPOP` / `RPOP key [count]` | Phase 2 | — |
+| `LRANGE key start stop` | Phase 2 | — |
+| `LLEN key` | Phase 2 | — |
+| `SADD` / `SREM key member [member ...]` | Phase 2 | — |
+| `SMEMBERS key`, `SISMEMBER key member` | Phase 2 | — |
+| `HSET key field value [field value ...]` | Phase 2 | — |
+| `HGET key field`, `HDEL key field [field ...]`, `HGETALL key` | Phase 2 | — |
+| `TYPE key` | Phase 2 | Only `string`, `list`, `set`, `hash` and `none` exist |
 | `DEL key [key ...]` | Phase 1 | — |
 | `EXISTS key [key ...]` | Phase 1 | — |
 | `KEYS pattern` | Phase 1 | Supports `*`, `?`, `\` escapes and classes `[abc]`, `[^abc]`, `[a-z]`. One difference: `[a-]` treats `-` as a literal dash (Redis reads it as a range ending in `]`) |
@@ -30,3 +40,6 @@ These are configurable, and a violation closes the connection with an error.
 | Wrong argument count | `ERR wrong number of arguments for 'get' command` |
 | Bad option | `ERR syntax error` |
 | Wrong value type | `WRONGTYPE Operation against a key holding the wrong kind of value` |
+| Not an integer (strict: no `+`, spaces or leading zeros) | `ERR value is not an integer or out of range` |
+| Negative count (`LPOP k -1`) | `ERR value is out of range, must be positive` |
+| String over 512 MB | `ERR string exceeds maximum allowed size (proto-max-bulk-len)` |

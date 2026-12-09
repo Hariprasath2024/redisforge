@@ -15,15 +15,11 @@ public sealed class GetCommand : ICommand
 
     public Reply Execute(Database db, ReadOnlySpan<byte[]> args)
     {
-        var key = RedisKey.From(args[1]);
-
-        if (!db.TryGet(key, out var value))
+        if (!db.TryGetAs<RedisString>(RedisKey.From(args[1]), out var str, out var error))
         {
-            return NullReply.Instance;
+            return error;
         }
 
-        return value is RedisString str
-            ? new BulkStringReply(str.Value)
-            : ErrorReply.WrongType;
+        return str is null ? NullReply.Instance : new BulkStringReply(str.Value);
     }
 }

@@ -91,7 +91,81 @@ real latency risk. We accept it for now and measure it in Phase 8.
 These are estimates. Phase 8 measures the real numbers.
 
 ## 2. Value types and encodings (Phase 2)
-*Planned:* strings, lists (ring-buffer deque), sets, hashes; `WRONGTYPE`; Redis compact encodings.
+
+### 2.1 One key, one type
+
+```text
+RedisObject (abstract, TypeName)
+├── RedisString  byte[] buffer + length (spare capacity for APPEND)
+├── RedisList    Deque<byte[]>              (ring buffer)
+├── RedisSet     HashSet<RedisKey>
+└── RedisHash    Dictionary<RedisKey, byte[]>
+```
+
+Commands check the stored type with pattern matching (through `TypedAccess.TryGetAs<T>`) and
+return `WRONGTYPE` on a mismatch. `SET` and `DEL` are the exceptions: they work on any type.
+
+**Invariant: no empty collections.** When `LPOP`/`RPOP`/`SREM`/`HDEL` removes the last element,
+the command also removes the key. So `EXISTS`, `TYPE` and `KEYS` never see an empty list.
+Creating commands (`LPUSH`, `SADD`, `HSET`) validate all arguments *before* creating the
+collection, so a failed call never leaves an empty one behind.
+
+### 2.2 Strings and amortized growth
+
+`APPEND` writes into spare capacity. When it runs out, the buffer grows to `2 × required`
+(below 1 MB) or `required + 1 MB` (above). This is the rule Redis uses for its SDS strings.
+
+| Strategy | Cost of N one-byte appends |
+|---|---|
+| Exact-size reallocation every time | 1 + 2 + … + N = **O(N²)** bytes copied |
+| Doubling | N + N/2 + N/4 + … < 2N = **O(N)** total, so **O(1) amortized** each |
+
+`GET` returns a `ReadOnlyMemory<byte>` slice of the buffer with no copy. This is safe because
+appends only write past the current length. A command that edits in place (`SETRANGE`) would need copy-on-write.
+
+### 2.3 Lists: why a ring buffer
+
+| Structure | Push/pop head | Push/pop tail | Index `i` | Memory per element |
+|---|---|---|---|---|
+| `List<T>` | O(n) | O(1)* | O(1) | 8 B reference |
+| `LinkedList<T>` | O(1) | O(1) | **O(n)** | ~48 B node + reference |
+| **`Deque<T>` (ours)** | **O(1)*** | **O(1)*** | **O(1)** | 8 B reference |
+
+\* amortized: occasional O(n) growth.
+
+Logical index `i` lives at slot `(head + i) mod capacity`. Growth must *unwrap* the items into the
+new array, because `Array.Resize` would keep the wrapped part at the front and break the order.
+
+### 2.4 Complexity of Phase 2 commands
+
+| Command | Time | Note |
+|---|---|---|
+| `APPEND` | O(1) amortized | O(len) when the buffer grows |
+| `LPUSH` / `RPUSH` | O(1) per element | |
+| `LPOP` / `RPOP [count]` | O(count) | |
+| `LRANGE start stop` | O(N returned) | Redis: O(S+N), where reaching `start` costs S in its linked list |
+| `LLEN` | O(1) | |
+| `SADD` / `SREM` / `SISMEMBER` | O(1) per member | |
+| `SMEMBERS` | O(N) | |
+| `HSET` / `HGET` / `HDEL` | O(1) per field | |
+| `HGETALL` | O(N) | |
+| `TYPE` | O(1) | |
+
+### 2.5 How real Redis differs: compact encodings
+
+Redis switches the **internal encoding** of small values to save memory (`OBJECT ENCODING key`):
+
+| Type | Small | Large |
+|---|---|---|
+| String | `int` (a number stored as a long) or `embstr` (object and bytes in one allocation) | `raw` |
+| List | `listpack` (one contiguous byte array) | `quicklist` (linked list of listpacks) |
+| Set | `intset` (sorted array of ints) / `listpack` | `hashtable` |
+| Hash | `listpack` | `hashtable` |
+
+A listpack stores elements back to back in a single allocation. Lookup is O(n), but for 128 small
+items a linear scan over contiguous memory beats a hash table, and it uses a fraction of the memory.
+MiniRedis uses one encoding per type: simpler, faster for large collections, and much heavier for
+small ones. We will measure that gap in Phase 8.
 
 ## 3. Expiration (Phase 3)
 *Planned:* expiry table, lazy vs active expiry, heap vs sampling, clocks.
