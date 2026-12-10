@@ -19,6 +19,7 @@ we add a new ADR that supersedes the old one instead of rewriting history.
 | 011 | Manual connection buffers before `System.IO.Pipelines` | Accepted |
 | 012 | Connection-level commands live in Server | Accepted |
 | 013 | Stateless, two-pass RESP request parser | Accepted |
+| 014 | Lock-based executor as a switchable comparison | Accepted (experiment) |
 
 ---
 
@@ -62,8 +63,12 @@ Background jobs (expiry, snapshots) are posted into the same channel.
   but not necessarily on the same OS thread. The channel's internal synchronization
   guarantees memory visibility between consecutive commands.
 - The `TaskCompletionSource` must be created with `TaskCreationOptions.RunContinuationsAsynchronously`.
-  Otherwise the executor would run the client's socket write *inline*, so one slow client stalls everyone.
-- Phase 6 implements option B or C as an experiment and benchmarks it against A.
+  Otherwise the executor would run each client's continuation *inline*: serializing the reply, parsing the next
+  command and starting the socket send. All connection work would then be serialized onto the executor thread.
+  (Phase 6 found that this costs throughput, not correctness. The socket send is asynchronous, so a client that
+  stops reading does not stall the executor even without the option. A mutation test confirmed it.)
+- Phase 6 built option B behind a setting (ADR-014) and verified the atomicity claim with concurrent
+  invariant tests against both A and B. Phase 8 benchmarks them.
 
 **Redis comparison.** Redis executes commands on one main thread. Since Redis 6 it can
 optionally use I/O threads for socket reads and writes. Our design is the same idea at a high level,
@@ -264,3 +269,33 @@ read and to test.
   split of the same bytes gives the same commands.
 - One deviation from Redis: MiniRedis requires `\r\n` after bulk data and rejects anything else with
   `expected CRLF after bulk string`. Redis skips those two bytes without checking them.
+
+---
+
+## ADR-014: Lock-based executor as a switchable comparison
+
+**Context.** ADR-002 chose a single executor loop (option A) and promised to compare it with an alternative.
+The claim "every command is atomic" also needed evidence, not just reasoning.
+
+**Decision.** Extract `ICommandExecutor` with two implementations, chosen by `MiniRedis:ExecutionMode`:
+
+| Mode | Implementation | How exclusivity is achieved |
+|---|---|---|
+| `Channel` (default) | `ChannelCommandExecutor` | One loop drains a bounded queue |
+| `Lock` | `LockCommandExecutor` | Each connection runs its command inside one global `System.Threading.Lock` |
+
+Every concurrency test runs against both modes. Option C (`ConcurrentDictionary` with per-key locks) is
+documented in DATABASE_INTERNALS.md §4.7 but not built. It would mean rewriting every type in Core.
+
+**Trade-offs** (Phase 8 measures them):
+
+| | Channel | Lock |
+|---|---|---|
+| Hand-off per command | Work item, `TaskCompletionSource`, thread-pool hop | None: runs on the caller's thread |
+| Waiting | Asynchronous: a queued command holds no thread | **Blocking**: a waiting thread is stuck, and many waiters can starve the thread pool |
+| Fairness | First in, first out | Not fair: a thread can re-take the lock ahead of older waiters |
+| Overload | Bounded queue, so backpressure | Unbounded: every connection piles up on the lock |
+
+**Consequences.** The default stays `Channel`. `Lock` exists to measure against and to teach from, and both are
+covered by the same tests. `SemaphoreSlim.WaitAsync` would remove the blocking downside of the lock. It is the
+next variant to try if Phase 8 shows that the hand-off cost matters.

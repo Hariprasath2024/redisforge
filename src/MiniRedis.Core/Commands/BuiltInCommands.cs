@@ -24,6 +24,10 @@ public static class BuiltInCommands
         new GetCommand(),
         new SetCommand(),
         new AppendCommand(),
+        IncrementCommand.Incr,
+        IncrementCommand.Decr,
+        IncrementCommand.IncrBy,
+        IncrementCommand.DecrBy,
 
         // Lists
         new ListPushCommand("LPUSH", ListEnd.Head),

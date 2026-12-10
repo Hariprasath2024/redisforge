@@ -24,7 +24,7 @@ namespace MiniRedis.Server;
 /// </remarks>
 public sealed class TcpServer(
     IOptions<ServerOptions> options,
-    CommandExecutor executor,
+    ICommandExecutor executor,
     ILogger<TcpServer> logger) : BackgroundService
 {
     private static readonly byte[] MaxClientsError = "-ERR max number of clients reached\r\n"u8.ToArray();

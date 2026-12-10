@@ -27,7 +27,7 @@ namespace MiniRedis.Server;
 internal sealed class ClientConnection(
     long id,
     TcpClient client,
-    CommandExecutor executor,
+    ICommandExecutor executor,
     ProtocolLimits limits,
     ILogger logger)
 {

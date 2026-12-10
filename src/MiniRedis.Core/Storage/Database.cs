@@ -7,8 +7,9 @@ namespace MiniRedis.Core.Storage;
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>NOT thread-safe, on purpose.</b> Only the single command executor touches it (ADR-002),
-/// so plain collections are correct and faster than concurrent ones. It also means expiry can never
+/// <b>NOT thread-safe, on purpose.</b> The server guarantees that only one command (or one expiry cycle)
+/// touches it at a time: the single executor loop, or the global lock in the comparison mode (ADR-002, ADR-014).
+/// So plain collections are correct and faster than concurrent ones. It also means expiry can never
 /// race with a command: the active cycle runs <i>between</i> commands, never during one.
 /// </para>
 /// <para><b>Expiry design</b> (ADR-006, DATABASE_INTERNALS.md §3):</para>

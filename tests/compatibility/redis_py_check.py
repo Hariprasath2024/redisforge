@@ -39,7 +39,7 @@ def main():
     r = redis.Redis(host=args.host, port=args.port, decode_responses=False, protocol=2)
 
     # Start clean so the script can be rerun against the same server (there is no FLUSHDB yet).
-    r.delete("greeting", "binary", "session", "short", "queue", "tags", "user:1",
+    r.delete("greeting", "counter", "binary", "session", "short", "queue", "tags", "user:1",
              *(f"p:{i}" for i in range(1000)))
 
     check("PING", r.ping(), True)
@@ -51,6 +51,9 @@ def main():
     check("GET missing", r.get("missing"), None)
     check("SET NX on existing key", r.set("greeting", "x", nx=True), None)
     check("APPEND", r.append("greeting", "!"), 12)
+    check("INCR", r.incr("counter"), 1)
+    check("INCRBY", r.incrby("counter", 10), 11)
+    check("DECR", r.decr("counter"), 10)
 
     binary = b"a\r\nb\x00\xff"
     r.set("binary", binary)

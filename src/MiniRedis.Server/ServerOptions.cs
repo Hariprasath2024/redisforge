@@ -26,6 +26,13 @@ public sealed class ServerOptions
     /// </summary>
     public int CommandQueueCapacity { get; set; } = 10_000;
 
+    /// <summary>
+    /// <c>Channel</c> (default): one executor loop runs every command. <c>Lock</c>: each connection runs its command
+    /// inside a global lock. An experiment for comparison (ADR-014); <see cref="CommandQueueCapacity"/> applies to
+    /// <c>Channel</c> only.
+    /// </summary>
+    public ExecutionMode ExecutionMode { get; set; } = ExecutionMode.Channel;
+
     /// <summary>Largest single argument a client may send (Redis <c>proto-max-bulk-len</c>, 512 MB).</summary>
     public int MaxBulkLength { get; set; } = 512 * 1024 * 1024;
 

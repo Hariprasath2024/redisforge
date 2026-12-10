@@ -23,7 +23,7 @@ internal sealed class TestServer : IAsyncDisposable
 
     public IPEndPoint EndPoint { get; }
 
-    public CommandExecutor Executor => _host.Services.GetRequiredService<CommandExecutor>();
+    public ICommandExecutor Executor => _host.Services.GetRequiredService<ICommandExecutor>();
 
     public static async Task<TestServer> StartAsync(Action<ServerOptions>? configure = null)
     {

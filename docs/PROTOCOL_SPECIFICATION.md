@@ -89,6 +89,7 @@ After a protocol error the connection is closed, because the server can no longe
 | `TTL key`, `PTTL key` | Phase 3 | — |
 | `PERSIST key` | Phase 3 | — |
 | `APPEND key value` | Phase 2 | — |
+| `INCR key`, `DECR key`, `INCRBY key n`, `DECRBY key n` | Phase 6 | — (keeps the TTL; a missing key counts as 0) |
 | `LPUSH` / `RPUSH key element [element ...]` | Phase 2 | — |
 | `LPOP` / `RPOP key [count]` | Phase 2 | — |
 | `LRANGE key start stop` | Phase 2 | — |
@@ -113,4 +114,6 @@ After a protocol error the connection is closed, because the server can no longe
 | Not an integer (strict: no `+`, spaces or leading zeros) | `ERR value is not an integer or out of range` |
 | Negative count (`LPOP k -1`) | `ERR value is out of range, must be positive` |
 | TTL ≤ 0 in `SET`, or a TTL that overflows | `ERR invalid expire time in 'set' command` (or `'expire'`, `'pexpire'`) |
+| `INCR`/`DECR`/`INCRBY`/`DECRBY` result outside 64 bits | `ERR increment or decrement would overflow` |
+| `DECRBY k -9223372036854775808` (cannot be negated) | `ERR decrement would overflow` |
 | String over 512 MB | `ERR string exceeds maximum allowed size (proto-max-bulk-len)` |

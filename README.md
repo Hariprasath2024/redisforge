@@ -15,8 +15,8 @@ built to learn database internals, TCP networking, concurrency and persistence.
 | 2 | Lists, sets, hashes | ✅ Done |
 | 3 | Key expiration | ✅ Done |
 | 4 | TCP server | ✅ Done |
-| 5 | RESP protocol | 🔍 In review |
-| 6 | Concurrency | — |
+| 5 | RESP protocol | ✅ Done |
+| 6 | Concurrency | 🔍 In review |
 | 7 | Persistence | — |
 | 8 | Benchmarks | — |
 | 9 | Docker and docs | — |
@@ -39,6 +39,9 @@ built to learn database internals, TCP networking, concurrency and persistence.
 ```bash
 dotnet build
 dotnet test
+
+# Larger concurrency stress tests (about 10 s; not part of the default run)
+dotnet test --filter-trait "Category=Stress" --explicit only
 ```
 
 ## Run the server
@@ -46,6 +49,7 @@ dotnet test
 ```bash
 dotnet run --project src/MiniRedis.Server
 # listening on 127.0.0.1:6379; override with --MiniRedis:Port 6380
+# experiment: --MiniRedis:ExecutionMode Lock (global lock instead of the executor loop, see ADR-014)
 ```
 
 MiniRedis speaks RESP2, so standard Redis clients work:
@@ -63,7 +67,7 @@ in redis-py, pass `protocol=2`.
 
 ## Client compatibility check
 
-[tests/compatibility/redis_py_check.py](tests/compatibility/redis_py_check.py) runs 32 checks through
+[tests/compatibility/redis_py_check.py](tests/compatibility/redis_py_check.py) runs 35 checks through
 the official Python client [redis-py](https://github.com/redis/redis-py), against a running server:
 
 ```bash

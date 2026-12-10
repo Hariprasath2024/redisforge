@@ -8,11 +8,11 @@ namespace MiniRedis.Server;
 /// Runs the active expiry cycle (DATABASE_INTERNALS.md §3.3) on a fixed interval.
 /// </summary>
 /// <remarks>
-/// The timer never touches the database itself. It <b>posts</b> the cycle to the executor queue, so cleanup
-/// runs between client commands, never concurrently with one: no locks, no races (ADR-002).
+/// The timer never touches the database itself. It hands the cycle to the executor (posted to the queue, or run
+/// under the global lock), so cleanup runs between client commands, never concurrently with one (ADR-002).
 /// </remarks>
 public sealed class ExpiryCycleService(
-    CommandExecutor executor,
+    ICommandExecutor executor,
     IOptions<ServerOptions> options,
     TimeProvider timeProvider,
     ILogger<ExpiryCycleService> logger) : BackgroundService

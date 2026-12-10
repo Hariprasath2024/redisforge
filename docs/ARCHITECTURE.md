@@ -23,7 +23,7 @@ differ from real Redis, the docs say so explicitly.
 | Expiration | `EXPIRE`, `PEXPIRE`, `TTL`, `PTTL`, `PERSIST`, `SET ... EX/PX`; lazy + active expiry | 3 |
 | Networking | TCP server, many concurrent clients, inline (line-based) commands, `PING`, `ECHO`, `QUIT` | 4 |
 | Protocol | RESP2 requests and replies, pipelining, protocol error handling, `redis-cli` works | 5 |
-| Concurrency | Every command is atomic with respect to every other command | 6 |
+| Concurrency | Every command is atomic with respect to every other command. `INCR`, `DECR`, `INCRBY`, `DECRBY` (atomic read-modify-write) | 6 |
 | Persistence | Snapshot to disk (`SAVE`, on shutdown, periodic), load on startup, crash-safe file replace, checksum. Append-only log is optional | 7 |
 | Performance | BenchmarkDotNet micro-benchmarks, load tests, comparison with real Redis | 8 |
 | Operations | Configuration (file/env/args), structured logging, Dockerfile, health check, README | 9 |

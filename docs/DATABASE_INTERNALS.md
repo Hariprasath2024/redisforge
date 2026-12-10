@@ -258,12 +258,12 @@ bucket. .NET's `Dictionary` does not.
 |---|---|---|
 | Accepting clients | `TcpServer` accept loop | One task |
 | Reading, parsing, writing a client's bytes | One `ClientConnection` task per client | **Concurrent** across clients |
-| Executing commands, expiry cycle | `CommandExecutor` loop | **One at a time** |
+| Executing commands, expiry cycle | `ChannelCommandExecutor` loop (or, in `Lock` mode, the caller inside the global lock) | **One at a time** |
 
 ### 4.2 Life of a command
 
 ```text
-ClientConnection                         CommandExecutor (single reader)
+ClientConnection                         ChannelCommandExecutor (single reader)
   ReadAsync → bytes appended to buffer
   parse a complete command
   ExecuteCommandAsync(args) ─ WriteAsync ─► Channel (bounded 10,000)
@@ -285,7 +285,10 @@ ClientConnection                         CommandExecutor (single reader)
 ### 4.4 Details that matter
 
 - **`RunContinuationsAsynchronously`.** Without it, `SetResult` would run the waiting connection's code (reply
-  serialization, socket write) on the executor itself. A single slow client would then stall all clients.
+  serialization, parsing its next command, starting the socket send) on the executor itself, until that code
+  reaches an unfinished `await`. Per-connection work would pile onto the one executor thread. It is a throughput
+  issue, not a correctness one: the socket send is asynchronous, so a client that stops reading cannot stall the
+  executor either way (§4.6).
 - **Bounded queue.** When producers outrun the executor, `WriteAsync` waits. Memory stays bounded, and
   pressure moves back to the clients' TCP windows (backpressure).
 - **Exception isolation.** An exception in a command completes that work item with an error. The client gets
@@ -299,6 +302,61 @@ Redis runs an `epoll`/`kqueue` **event loop** on its main thread: the same threa
 executes and writes (since Redis 6, optional I/O threads can take over reads and writes). MiniRedis
 separates I/O (many async tasks) from execution (one loop) with a queue in between. The core guarantee is
 the same: commands execute one at a time.
+
+### 4.6 What "atomic" means, and how Phase 6 proves it
+
+**Atomic** here means a command runs as one indivisible step: no other command's reads or writes happen between
+its own. Isolation is per command, not per client conversation. Two commands from one client can have
+other clients' commands between them.
+
+That is why some operations must be **one command**:
+
+| Pattern | Broken as several commands | Atomic as one command |
+|---|---|---|
+| Read-modify-write | `GET n` → compute → `SET n` (two clients read 5, both write 6: an update is lost) | `INCR n` |
+| Check-then-act | `EXISTS lock` → `SET lock` (both see "free", both take the lock) | `SET lock me NX` |
+
+Both bugs are reproduced *deterministically* in `ConcurrencyTests` by forcing the bad interleaving with two
+clients and explicit steps. A race is just an interleaving; tests do not have to hope for it.
+
+**Invariant tests.** The real concurrency tests cannot control the interleaving, so they check facts that
+must hold for *every* interleaving. All of them run against both execution modes:
+
+| Scenario | Invariant |
+|---|---|
+| N clients × M `INCR` | Final value = N·M, and the replies are exactly 1..N·M |
+| N clients × M `RPUSH` with numbered items | Length = N·M; each client's items appear in the order it sent them |
+| N clients race `SET lock id NX` | Exactly one `OK`, and the lock holds the winner's id |
+| `SET PX`/`PEXPIRE`/`GET` with 1–5 ms TTLs, expiry cycle every 1 ms | No command fails; active expiry eventually empties the keyspace |
+| A client sends 300 × `GET` of 100 KB and never reads | Other clients are still served |
+| Queue capacity 1 | Everything completes (producers wait; nothing fails) |
+
+**Do the tests have teeth?** Removing the `lock` from `LockCommandExecutor` makes all four atomicity
+scenarios fail: lost increments, two `SET NX` winners, lost list items, and internal errors from a
+`Dictionary` corrupted by concurrent writes. Removing `RunContinuationsAsynchronously` makes **no** test fail,
+which is how we learned that it is a performance property (§4.4).
+
+**Head-of-line blocking.** Atomicity has a price. While one command runs, every other client waits, so an
+O(n) command such as `KEYS *` on a million keys pauses the whole server. Redis has the same property and
+offers `SCAN` (incremental iteration) for that reason.
+
+### 4.7 Why not `ConcurrentDictionary` (option C)
+
+`ConcurrentDictionary` makes each *method call* atomic, but a command is several calls:
+
+- **`SET k v NX`** built from `ContainsKey` then `TryAdd` is check-then-act, so another thread can insert between
+  the two calls. `TryAdd` alone would fix this one case. But `NX` combined with `EX` must also write the TTL into
+  a second structure (`_expires`), and nothing makes two dictionaries change together.
+- **`LPUSH`.** `GetOrAdd(key, _ => new RedisList())` atomically gives everyone the *same* list. Then two
+  threads call `Add` on that plain list at once and corrupt it. Every value type would need its own lock.
+- **`DEL a b c`, `EXISTS a b`.** Each key is atomic on its own, but another client can see a state "between"
+  the keys. Multi-key atomicity needs locks on all the keys, taken in a fixed order to avoid deadlock.
+- **Expiry.** `GET` checks the deadline and the active cycle deletes the key, in two different structures,
+  so they need coordination again.
+
+Each fix is possible, but together they amount to rewriting Core with fine-grained locking, with many
+subtle bugs. The payoff is parallel execution, but commands take microseconds, while the network round trip
+is far longer. This is the same reasoning that keeps Redis single-threaded.
 
 ## 5. Persistence (Phase 7)
 *Planned:* snapshot format, crash safety, recovery.
