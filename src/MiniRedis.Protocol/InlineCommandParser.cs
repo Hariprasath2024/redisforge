@@ -28,18 +28,21 @@ public static class InlineCommandParser
     public const string TooBigError = "ERR Protocol error: too big inline request";
     public const string UnbalancedQuotesError = "ERR Protocol error: unbalanced quotes in request";
 
+    /// <summary>Tries to parse one command from the start of <paramref name="buffer"/>, with the default 64 KB limit.</summary>
+    public static ParseResult Parse(ReadOnlySpan<byte> buffer) => Parse(buffer, MaxLineLength);
+
     /// <summary>Tries to parse one command from the start of <paramref name="buffer"/>.</summary>
-    public static ParseResult Parse(ReadOnlySpan<byte> buffer)
+    public static ParseResult Parse(ReadOnlySpan<byte> buffer, int maxLineLength)
     {
         int newline = buffer.IndexOf((byte)'\n');
 
         if (newline < 0)
         {
             // No complete line yet. If the partial line is already too long, the client is broken or hostile.
-            return buffer.Length > MaxLineLength ? ParseResult.Error(TooBigError) : ParseResult.Incomplete;
+            return buffer.Length > maxLineLength ? ParseResult.Error(TooBigError) : ParseResult.Incomplete;
         }
 
-        if (newline > MaxLineLength)
+        if (newline > maxLineLength)
         {
             return ParseResult.Error(TooBigError);
         }

@@ -18,6 +18,7 @@ we add a new ADR that supersedes the old one instead of rewriting history.
 | 010 | Create projects just in time | Accepted |
 | 011 | Manual connection buffers before `System.IO.Pipelines` | Accepted |
 | 012 | Connection-level commands live in Server | Accepted |
+| 013 | Stateless, two-pass RESP request parser | Accepted |
 
 ---
 
@@ -211,7 +212,8 @@ own explanation when it actually matters. The target architecture is still docum
 
 **Decision.** `ClientConnection` manages one `byte[]` input buffer with `_start`/`_end` indexes: it slides
 unparsed bytes to the front when the buffer is full, and doubles it when one command fills the whole buffer.
-The parser's 64 KB inline limit bounds the growth. Replies for everything parsed from one read are
+The parser's limits bound the growth: 64 KB for an inline line, and `MaxBulkLength` (512 MB by
+default, as in Redis) for a RESP bulk string. Replies for everything parsed from one read are
 collected in an `ArrayBufferWriter<byte>` and sent with one write.
 
 **Alternatives.** `System.IO.Pipelines` (what Kestrel uses) handles buffering, pooling and backpressure for
@@ -230,3 +232,35 @@ has no concept of a connection, so `ClientConnection` handles `QUIT` before disp
 
 **Why.** Keeps Core free of networking (ARCHITECTURE.md §4.2). Future connection-scoped commands
 (`CLIENT`, `SELECT`, `HELLO`) will follow the same rule.
+
+---
+
+## ADR-013: Stateless, two-pass RESP request parser
+
+**Context.** A RESP command can arrive split across any number of TCP reads, at any byte. The parser must
+tell "not enough bytes yet" apart from "malformed", and a hostile client must not be able to make the
+server allocate memory it never sends (for example `*1000000000\r\n`).
+
+**Decision.** `RespRequestParser.Parse(buffer, limits)` keeps no state between calls. Each call walks the
+buffer from the start of the command:
+
+1. **Validate pass.** Read the `*count` header and every `$length` header, check them against
+   `ProtocolLimits`, and check that all the bulk data and its trailing `\r\n` are present. Nothing is allocated.
+   Any missing byte returns `Incomplete`; any malformed byte returns `Error`.
+2. **Copy pass.** Only when the whole command is present, allocate exactly one `byte[]` per argument
+   and copy the data.
+
+`RequestParser` picks the format from the first byte: `*` means RESP, anything else means inline (as in Redis).
+
+**Alternatives.** Redis keeps per-client parse state (`multibulklen`, `bulklen`) and resumes where it
+stopped, so it never rescans. That is faster for huge pipelined values, but the state machine is harder to
+read and to test.
+
+**Consequences.**
+- An incomplete command is rescanned on each read. Headers are tiny, and the scan skips over bulk data by
+  length without reading it, so the cost is small. Phase 8 can measure it.
+- Memory is allocated only for commands that fully arrived, so lying length headers cost nothing.
+- The function is pure, so tests can feed it any chunking. A random-split model test checks that every
+  split of the same bytes gives the same commands.
+- One deviation from Redis: MiniRedis requires `\r\n` after bulk data and rejects anything else with
+  `expected CRLF after bulk string`. Redis skips those two bytes without checking them.

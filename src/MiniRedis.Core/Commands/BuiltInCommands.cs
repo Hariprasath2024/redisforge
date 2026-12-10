@@ -18,6 +18,7 @@ public static class BuiltInCommands
         // Connection (QUIT is handled by the server: Core knows nothing about connections)
         new PingCommand(),
         new EchoCommand(),
+        new CommandCommand(),
 
         // Strings
         new GetCommand(),

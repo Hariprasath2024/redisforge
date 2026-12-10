@@ -17,6 +17,8 @@ public static class ServiceCollectionExtensions
             .Validate(o => System.Net.IPAddress.TryParse(o.BindAddress, out _), "BindAddress must be an IP address.")
             .Validate(o => o.MaxClients > 0, "MaxClients must be positive.")
             .Validate(o => o.CommandQueueCapacity > 0, "CommandQueueCapacity must be positive.")
+            .Validate(o => o.MaxBulkLength > 0, "MaxBulkLength must be positive.")
+            .Validate(o => o.MaxArguments > 0, "MaxArguments must be positive.")
             .Validate(o => o.ExpiryCycleIntervalMs > 0, "ExpiryCycleIntervalMs must be positive.")
             .Validate(o => o.ExpiryCycleBudget > 0, "ExpiryCycleBudget must be positive.")
             .ValidateOnStart(); // fail fast at startup, not on the first client

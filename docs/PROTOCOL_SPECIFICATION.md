@@ -1,12 +1,30 @@
 # Protocol Specification
 
-> Filled in during Phases 4–5.
-
 ## Scope
-- **Inline commands** (Phase 4, implemented): one command per line. See below.
-- **RESP2 replies** (Phase 4, implemented): every reply, even to inline commands.
-- **RESP2 requests** (Phase 5, planned): arrays of bulk strings, as sent by `redis-cli`.
-- **Not supported:** RESP3 (`HELLO 3`), Pub/Sub push messages.
+- **RESP2 requests** (Phase 5): arrays of bulk strings, as sent by `redis-cli` and client libraries.
+- **Inline commands** (Phase 4): one command per line, for typing by hand.
+- **RESP2 replies** (Phase 4): every reply, for both request formats.
+- **Not supported:** RESP3 (`HELLO 3`), Pub/Sub push messages, `MULTI`/`EXEC`.
+
+The server picks the format per command from its first byte: `*` starts a RESP request, anything else
+starts an inline command. The two formats can be mixed on one connection.
+
+Checked against redis-py 8 with [tests/compatibility/redis_py_check.py](../tests/compatibility/redis_py_check.py).
+Clients must use RESP2 (in redis-py, `protocol=2`).
+
+## RESP2 request format
+
+```text
+*3\r\n$3\r\nSET\r\n$8\r\ngreeting\r\n$5\r\nhello\r\n
+```
+
+| Rule | Detail |
+|---|---|
+| Header | `*<count>\r\n`: the number of arguments |
+| Argument | `$<length>\r\n<length bytes>\r\n`. The bytes are raw, so they may contain `\r\n` or `\0` |
+| Count ≤ 0 | `*0\r\n` and `*-1\r\n` are consumed and ignored, with no reply (as in Redis) |
+| Split reads | A command may arrive in any number of TCP reads; it runs only once it has fully arrived |
+| Bulk terminator | The two bytes after the data must be `\r\n`. Redis skips them without checking; MiniRedis rejects anything else |
 
 ## Inline command format
 
@@ -41,6 +59,11 @@ SET greeting "hello world"\r\n
 |---|---|---|
 | Inline line length | 64 KB (Redis `PROTO_INLINE_MAX_SIZE`) | `-ERR Protocol error: too big inline request`, then close |
 | Unbalanced quotes | — | `-ERR Protocol error: unbalanced quotes in request`, then close |
+| RESP argument count | `MiniRedis:MaxArguments` (1,048,576) | `-ERR Protocol error: invalid multibulk length`, then close |
+| RESP bulk length | `MiniRedis:MaxBulkLength` (512 MB, Redis `proto-max-bulk-len`) | `-ERR Protocol error: invalid bulk length`, then close |
+| RESP header line (`*n`, `$n`) | 64 KB without `\r\n` | `-ERR Protocol error: too big mbulk count string` (or `bulk`), then close |
+| RESP argument prefix | Must be `$` | `-ERR Protocol error: expected '$', got 'x'`, then close |
+| RESP bulk terminator | Must be `\r\n` | `-ERR Protocol error: expected CRLF after bulk string`, then close |
 | Connected clients | `MiniRedis:MaxClients` (10,000) | `-ERR max number of clients reached`, then close |
 
 After a protocol error the connection is closed, because the server can no longer tell where the next command starts.
@@ -51,6 +74,9 @@ After a protocol error the connection is closed, because the server can no longe
 |---|---|
 | `PING [message]` | `+PONG`, or the message as a bulk string |
 | `ECHO message` | The message as a bulk string |
+| `COMMAND COUNT` | The number of supported commands. Clients call it on connect |
+| `COMMAND DOCS [name ...]` | An empty array (no docs yet). `redis-cli` calls it on start for hints |
+| `COMMAND` (no subcommand), other subcommands | An error; the full command table is not implemented |
 | `QUIT` | `+OK`, then the server closes the connection (handled by the server, not Core) |
 
 ## Supported commands

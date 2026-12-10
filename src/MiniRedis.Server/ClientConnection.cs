@@ -19,11 +19,17 @@ namespace MiniRedis.Server;
 /// </code>
 /// <para>The parser consumes whole commands from <c>_start</c>. An incomplete tail (<c>GE</c>) waits for the next
 /// read, which appends at <c>_end</c>. When the free space runs out, the unparsed bytes are moved to the
-/// front, or the buffer grows. The parser's 64 KB line limit bounds that growth.</para>
+/// front, or the buffer grows. Growth is bounded by the protocol limits: 64 KB per inline line, and
+/// <see cref="ProtocolLimits.MaxBulkLength"/> per RESP argument.</para>
 /// <para><b>Output buffer.</b> Replies to everything parsed from one read are collected in <c>_output</c> and
 /// sent with a single write. Fewer system calls, and pipelined clients get all their replies in one packet.</para>
 /// </remarks>
-internal sealed class ClientConnection(long id, TcpClient client, CommandExecutor executor, ILogger logger)
+internal sealed class ClientConnection(
+    long id,
+    TcpClient client,
+    CommandExecutor executor,
+    ProtocolLimits limits,
+    ILogger logger)
 {
     private const int InitialBufferSize = 4 * 1024;
 
@@ -75,7 +81,8 @@ internal sealed class ClientConnection(long id, TcpClient client, CommandExecuto
     {
         while (_start < _end)
         {
-            ParseResult result = InlineCommandParser.Parse(_input.AsSpan(_start, _end - _start));
+            // RESP or inline, decided per request by the first byte.
+            ParseResult result = RequestParser.Parse(_input.AsSpan(_start, _end - _start), limits);
 
             switch (result.Status)
             {

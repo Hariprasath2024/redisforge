@@ -15,7 +15,7 @@ built to learn database internals, TCP networking, concurrency and persistence.
 | 2 | Lists, sets, hashes | ✅ Done |
 | 3 | Key expiration | ✅ Done |
 | 4 | TCP server | ✅ Done |
-| 5 | RESP protocol | ⏳ Next |
+| 5 | RESP protocol | 🔍 In review |
 | 6 | Concurrency | — |
 | 7 | Persistence | — |
 | 8 | Benchmarks | — |
@@ -48,5 +48,27 @@ dotnet run --project src/MiniRedis.Server
 # listening on 127.0.0.1:6379; override with --MiniRedis:Port 6380
 ```
 
-Until RESP request parsing lands (Phase 5), talk to it with any raw TCP client using inline commands,
-for example `SET greeting "hello world"` followed by Enter.
+MiniRedis speaks RESP2, so standard Redis clients work:
+
+```bash
+redis-cli -p 6379 SET greeting "hello world"
+redis-cli -p 6379 GET greeting
+```
+
+It also accepts inline commands, so any raw TCP client (telnet, `nc`) works too: type
+`SET greeting "hello world"` and press Enter.
+
+Clients that try RESP3 first (`HELLO 3`) get an error and should fall back to RESP2;
+in redis-py, pass `protocol=2`.
+
+## Client compatibility check
+
+[tests/compatibility/redis_py_check.py](tests/compatibility/redis_py_check.py) runs 32 checks through
+the official Python client [redis-py](https://github.com/redis/redis-py), against a running server:
+
+```bash
+python -m venv .venv
+.venv/bin/pip install redis          # Windows: .venv\Scripts\pip install redis
+dotnet run --project src/MiniRedis.Server -- --MiniRedis:Port 6390
+.venv/bin/python tests/compatibility/redis_py_check.py --port 6390
+```

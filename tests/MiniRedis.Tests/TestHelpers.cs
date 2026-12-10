@@ -20,6 +20,25 @@ internal static class TestHelpers
             .Select(item => Encoding.UTF8.GetString(Assert.IsType<BulkStringReply>(item).Value.Span))
             .ToArray();
 
+    /// <summary>Encodes a command the way client libraries send it: <c>*N</c> then N bulk strings.</summary>
+    public static byte[] Resp(params byte[][] arguments)
+    {
+        var output = new List<byte>();
+        output.AddRange(Encoding.ASCII.GetBytes($"*{arguments.Length}\r\n"));
+        foreach (byte[] argument in arguments)
+        {
+            output.AddRange(Encoding.ASCII.GetBytes($"${argument.Length}\r\n"));
+            output.AddRange(argument);
+            output.AddRange("\r\n"u8.ToArray());
+        }
+
+        return output.ToArray();
+    }
+
+    /// <summary><c>RespText("SET", "k", "v")</c> → <c>"*3\r\n$3\r\nSET\r\n$1\r\nk\r\n$1\r\nv\r\n"</c>.</summary>
+    public static string RespText(params string[] arguments) =>
+        Encoding.UTF8.GetString(Resp(Args(arguments)));
+
     /// <summary>Same as <see cref="Strings"/>, sorted: for replies whose order is unspecified (KEYS, SMEMBERS).</summary>
     public static string[] SortedStrings(Reply reply) =>
         Strings(reply).Order(StringComparer.Ordinal).ToArray();

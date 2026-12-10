@@ -12,3 +12,7 @@ obj/
 TestResults/
 BenchmarkDotNet.Artifacts/
 coverage*/
+
+# Python (compatibility checks)
+.venv/
+__pycache__/

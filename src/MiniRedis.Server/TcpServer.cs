@@ -4,6 +4,7 @@ using System.Net.Sockets;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using MiniRedis.Protocol;
 
 namespace MiniRedis.Server;
 
@@ -41,6 +42,11 @@ public sealed class TcpServer(
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         ServerOptions settings = options.Value;
+        var limits = new ProtocolLimits
+        {
+            MaxBulkLength = settings.MaxBulkLength,
+            MaxArguments = settings.MaxArguments,
+        };
         var listener = new TcpListener(IPAddress.Parse(settings.BindAddress), settings.Port);
 
         try
@@ -72,7 +78,7 @@ public sealed class TcpServer(
 
                 // Deliberately NOT awaited: the accept loop must immediately go back to accepting.
                 // The task is tracked so shutdown can wait for it, and removed when it finishes.
-                Task connectionTask = HandleClientAsync(clientId, client, stoppingToken);
+                Task connectionTask = HandleClientAsync(clientId, client, limits, stoppingToken);
                 _connections[clientId] = connectionTask;
                 _ = connectionTask.ContinueWith(
                     _ => _connections.TryRemove(clientId, out Task? _),
@@ -93,14 +99,14 @@ public sealed class TcpServer(
         }
     }
 
-    private async Task HandleClientAsync(long clientId, TcpClient client, CancellationToken stoppingToken)
+    private async Task HandleClientAsync(long clientId, TcpClient client, ProtocolLimits limits, CancellationToken stoppingToken)
     {
         using (client)
         {
             client.NoDelay = true; // send small replies immediately instead of waiting to batch them (Nagle)
             logger.LogDebug("Client {ClientId} connected from {RemoteEndPoint}", clientId, client.Client.RemoteEndPoint);
 
-            var connection = new ClientConnection(clientId, client, executor, logger);
+            var connection = new ClientConnection(clientId, client, executor, limits, logger);
             try
             {
                 await connection.RunAsync(stoppingToken);

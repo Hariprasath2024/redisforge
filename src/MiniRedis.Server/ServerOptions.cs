@@ -26,6 +26,12 @@ public sealed class ServerOptions
     /// </summary>
     public int CommandQueueCapacity { get; set; } = 10_000;
 
+    /// <summary>Largest single argument a client may send (Redis <c>proto-max-bulk-len</c>, 512 MB).</summary>
+    public int MaxBulkLength { get; set; } = 512 * 1024 * 1024;
+
+    /// <summary>Most arguments in one command, including the command name.</summary>
+    public int MaxArguments { get; set; } = 1024 * 1024;
+
     /// <summary>How often the active expiry cycle runs (Redis runs it 10 times per second).</summary>
     public int ExpiryCycleIntervalMs { get; set; } = 100;
 
