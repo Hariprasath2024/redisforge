@@ -19,6 +19,16 @@ public interface ICommand
     int Arity { get; }
 
     /// <summary>
+    /// <c>true</c> if the command can modify the database (Redis's <c>write</c> command flag). The dispatcher counts
+    /// successful write commands, so the server knows whether a new snapshot is needed.
+    /// </summary>
+    /// <remarks>
+    /// Deliberately no default value: every command must state it, so a new write command cannot silently be
+    /// left out of the change count, which would mean its changes might never be saved.
+    /// </remarks>
+    bool IsWrite { get; }
+
+    /// <summary>
     /// Runs the command. <paramref name="args"/>[0] is the command name; arity was already checked
     /// by <see cref="CommandDispatcher"/>, so implementations can index safely up to the arity.
     /// </summary>

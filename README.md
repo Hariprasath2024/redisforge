@@ -16,8 +16,8 @@ built to learn database internals, TCP networking, concurrency and persistence.
 | 3 | Key expiration | ✅ Done |
 | 4 | TCP server | ✅ Done |
 | 5 | RESP protocol | ✅ Done |
-| 6 | Concurrency | 🔍 In review |
-| 7 | Persistence | — |
+| 6 | Concurrency | ✅ Done |
+| 7 | Persistence | 🔍 In review |
 | 8 | Benchmarks | — |
 | 9 | Docker and docs | — |
 
@@ -65,9 +65,26 @@ It also accepts inline commands, so any raw TCP client (telnet, `nc`) works too:
 Clients that try RESP3 first (`HELLO 3`) get an error and should fall back to RESP2;
 in redis-py, pass `protocol=2`.
 
+## Persistence
+
+MiniRedis saves point-in-time snapshots to `data/dump.mrdb` (relative to the working directory) and loads
+the file on startup. Writes made after the last snapshot are lost if the process crashes, the same trade-off
+as Redis RDB snapshots. A crash *during* a save never damages the previous snapshot.
+
+| Setting (`MiniRedis:…`) | Default | Meaning |
+|---|---|---|
+| `DataDirectory` | `data` | Folder for the snapshot file |
+| `SnapshotFileName` | `dump.mrdb` | File name |
+| `SnapshotIntervalSeconds` | `60` | Check for a periodic save this often (0 = off) |
+| `SnapshotMinChanges` | `1` | …and save only if at least this many writes happened |
+| `SaveOnShutdown` | `true` | Save once more on graceful shutdown (Ctrl+C, `docker stop`) |
+
+Commands: `SAVE`, `BGSAVE`, `LASTSAVE`. If the snapshot file is damaged, the server refuses to start and
+logs why. Move the file away to start empty, or restore a backup.
+
 ## Client compatibility check
 
-[tests/compatibility/redis_py_check.py](tests/compatibility/redis_py_check.py) runs 35 checks through
+[tests/compatibility/redis_py_check.py](tests/compatibility/redis_py_check.py) runs 40 checks through
 the official Python client [redis-py](https://github.com/redis/redis-py), against a running server:
 
 ```bash

@@ -25,6 +25,7 @@ namespace MiniRedis.Server;
 public sealed class TcpServer(
     IOptions<ServerOptions> options,
     ICommandExecutor executor,
+    ServerCommands serverCommands,
     ILogger<TcpServer> logger) : BackgroundService
 {
     private static readonly byte[] MaxClientsError = "-ERR max number of clients reached\r\n"u8.ToArray();
@@ -106,7 +107,7 @@ public sealed class TcpServer(
             client.NoDelay = true; // send small replies immediately instead of waiting to batch them (Nagle)
             logger.LogDebug("Client {ClientId} connected from {RemoteEndPoint}", clientId, client.Client.RemoteEndPoint);
 
-            var connection = new ClientConnection(clientId, client, executor, limits, logger);
+            var connection = new ClientConnection(clientId, client, executor, serverCommands, limits, logger);
             try
             {
                 await connection.RunAsync(stoppingToken);

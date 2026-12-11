@@ -13,13 +13,14 @@ we add a new ADR that supersedes the old one instead of rewriting history.
 | 005 | Inline protocol in Phase 4, RESP2 in Phase 5 | Accepted |
 | 006 | Separate expiry table, min-heap active expiry, `TimeProvider` | Accepted |
 | 007 | One class per command, explicit registration | Accepted |
-| 008 | Custom binary snapshot format, not RDB | Accepted (details in Phase 7) |
+| 008 | Custom binary snapshot format, not RDB | Accepted |
 | 009 | Expanded command set for observability | Accepted |
 | 010 | Create projects just in time | Accepted |
 | 011 | Manual connection buffers before `System.IO.Pipelines` | Accepted |
 | 012 | Connection-level commands live in Server | Accepted |
 | 013 | Stateless, two-pass RESP request parser | Accepted |
 | 014 | Lock-based executor as a switchable comparison | Accepted (experiment) |
+| 015 | Snapshots: serialize on the executor, write in the background | Accepted |
 
 ---
 
@@ -178,16 +179,30 @@ Arity follows the Redis convention: a positive value is an exact count, and a ne
 
 ## ADR-008: Custom binary snapshot format, not RDB
 
-**Decision (outline; finalized in Phase 7).** A versioned binary format: a magic header and version,
-then length-prefixed entries (type, key, value, optional expiry), then a CRC32 trailer. It is written to a
-temporary file, flushed to disk, then atomically renamed over the old snapshot.
+**Decision (finalized in Phase 7).** A versioned binary format, version 1:
+
+```text
+"MREDIS" | version u16 | created-at i64
+entry*:  type u8 | has-ttl u8 | [deadline i64] | key | value
+EOF 0xFF | entry count (varint) | CRC32 u32
+```
+
+- **Lengths and counts:** varints (`Write7BitEncodedInt`).
+- **Fixed-size integers:** little-endian.
+- **Value layout:**
+  - string: the bytes (varint length, then the raw bytes, like a key)
+  - list and set: a count, then that many elements
+  - hash: a count, then that many (field, value) pairs
+- **Full layout:** `SnapshotFormat.cs`.
+- **The write:** a temporary file, fsynced, then atomically renamed over the old snapshot (`SnapshotFile.cs`).
+- **The read:** checks the magic, then the CRC over the whole file, then every length, count, type and duplicate.
+  Only then does it load, so loading is all or nothing.
 
 **Alternatives.** JSON: not binary-safe without base64, large and slow. Real RDB: complex
 (encodings, compression), and compatibility is not a goal. MessagePack: adds a dependency and hides the learning.
 
-**Open question for Phase 7.** Redis uses `fork()` and copy-on-write to snapshot without
-blocking. .NET cannot fork, so we will compare: block during the save, deep-copy then write in the
-background, or immutable data structures.
+**Consequences.** Future versions must keep the magic and the CRC32 trailer, so that any version can at least be
+recognised and integrity-checked before its version number is trusted. The snapshot strategy is ADR-015.
 
 ---
 
@@ -299,3 +314,44 @@ documented in DATABASE_INTERNALS.md §4.7 but not built. It would mean rewriting
 **Consequences.** The default stays `Channel`. `Lock` exists to measure against and to teach from, and both are
 covered by the same tests. `SemaphoreSlim.WaitAsync` would remove the blocking downside of the lock. It is the
 next variant to try if Phase 8 shows that the hand-off cost matters.
+
+---
+
+## ADR-015: Snapshots: serialize on the executor, write in the background
+
+**Context.** A snapshot must be a consistent point in time, and taking one should not freeze clients for long.
+Redis gets both from `fork()`: the child process sees a copy-on-write image of memory and writes at its own
+pace. .NET cannot fork.
+
+**Decision.** Option B of the Phase 7 briefing:
+
+1. **On the executor (one work item):** `SnapshotWriter.Serialize` turns the whole database into bytes in a
+   `SegmentedMemoryStream`, and captures `ChangeCount`. No command can run during it, so the result is one
+   consistent point in time. Clients wait for this step only. It is CPU work with no I/O.
+2. **In the background:** write the bytes to a `.tmp` file, fsync it, then rename it over the snapshot.
+
+**Triggers:**
+- `SAVE`: replies once the file is durable. Unlike Redis, other clients are blocked only during step 1.
+- `BGSAVE [SCHEDULE]`: replies at once.
+- Periodic: every `SnapshotIntervalSeconds`, if at least `SnapshotMinChanges` writes happened.
+- Graceful shutdown: one last save.
+- Startup: the snapshot is loaded before the TCP server accepts clients.
+- One save at a time: a `SemaphoreSlim(1)` taken with `Wait(0)`.
+
+**Alternatives.**
+
+| Option | Clients blocked for | Why not |
+|---|---|---|
+| A. Fully blocking | Serialization **and** the disk (fsync can take 10–100+ ms) | Disk latency is unpredictable, and it hurts every client |
+| C. Deep-copy objects, then serialize in the background | The copy | Similar blocking time to B, but a copy of *objects* uses more memory than a copy of bytes |
+| D. Persistent or copy-on-write data structures | Almost nothing | Rewrites every type in Core. This is the only true equivalent of `fork()`, and a possible future step |
+
+**Consequences.**
+- **Blocking time:** grows with the dataset size. Every save logs it ("clients blocked for N ms"), and Phase 8
+  measures it.
+- **Memory:** about one extra copy of the dataset in serialized form, held only while the file is written.
+- **Corrupt file at startup:** the server refuses to start. It never starts empty, because the next save would
+  replace the damaged file and destroy data that could still be recovered.
+- **Change counter:** monotonic (`Database.ChangeCount`). A save records the count it *captured*, so writes made
+  while the file is being written still count as unsaved.
+- **No AOF:** writes after the last snapshot are lost in a crash. This is the documented RDB trade-off.

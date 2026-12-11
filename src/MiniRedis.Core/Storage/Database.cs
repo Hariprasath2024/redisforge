@@ -54,6 +54,54 @@ public sealed class Database
     /// <summary>Entries in the expiry heap, including stale ones. Diagnostic; tests use it to verify compaction.</summary>
     public int ExpiryQueueSize => _expiryQueue.Count;
 
+    /// <summary>
+    /// How many successful write commands ever ran (Redis's <c>dirty</c> counter). Only ever grows.
+    /// </summary>
+    /// <remarks>
+    /// Why never reset it to 0 after a save? A background save serializes at count 100, and writes continue while the
+    /// file is written. If the save then reset the counter to 0, the writes made during the save would be forgotten,
+    /// although they are NOT in the file. Instead, the saver remembers the count it captured, and
+    /// "changes since the last save" = <c>ChangeCount - countAtLastSave</c>. Redis does the same.
+    /// </remarks>
+    public long ChangeCount { get; private set; }
+
+    /// <summary>Called by the dispatcher after a write command succeeded.</summary>
+    public void RecordChange() => ChangeCount++;
+
+    /// <summary>
+    /// Every live key with its value and deadline (Unix ms, or <c>null</c> without TTL). Expired keys are skipped.
+    /// Used by snapshots. Do not modify the database while enumerating.
+    /// </summary>
+    public IEnumerable<(RedisKey Key, RedisObject Value, long? Deadline)> Entries
+    {
+        get
+        {
+            long now = NowUnixMs;
+            foreach (var (key, value) in _keyspace)
+            {
+                if (_expires.TryGetValue(key, out long deadline))
+                {
+                    if (now <= deadline)
+                    {
+                        yield return (key, value, deadline);
+                    }
+                }
+                else
+                {
+                    yield return (key, value, null);
+                }
+            }
+        }
+    }
+
+    /// <summary>Removes every key (<c>FLUSHDB</c>). O(n).</summary>
+    public void Clear()
+    {
+        _keyspace.Clear();
+        _expires.Clear();
+        _expiryQueue.Clear();
+    }
+
     /// <summary>All live keys, in no guaranteed order. O(n). Expired keys are skipped.</summary>
     /// <remarks>
     /// Expired keys are skipped but not deleted: modifying a Dictionary while enumerating it throws.

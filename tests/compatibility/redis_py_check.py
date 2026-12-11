@@ -38,9 +38,9 @@ def main():
     # gets "unknown command", and falls back to RESP2 with a warning.
     r = redis.Redis(host=args.host, port=args.port, decode_responses=False, protocol=2)
 
-    # Start clean so the script can be rerun against the same server (there is no FLUSHDB yet).
-    r.delete("greeting", "counter", "binary", "session", "short", "queue", "tags", "user:1",
-             *(f"p:{i}" for i in range(1000)))
+    # Start clean so the script can be rerun against the same server.
+    check("FLUSHDB", r.flushdb(), True)
+    check("DBSIZE after FLUSHDB", r.dbsize(), 0)
 
     check("PING", r.ping(), True)
     check("ECHO", r.echo("hello"), b"hello")
@@ -108,6 +108,11 @@ def main():
     pipe.get("p:999")
     results = pipe.execute()
     check("pipeline of 1001 commands", (len(results), results[-1]), (1001, b"999"))
+
+    # Persistence
+    check("SAVE", r.save(), True)
+    check("LASTSAVE is recent", abs(time.time() - r.lastsave().timestamp()) < 10, True)
+    check("BGSAVE", r.bgsave(), True)
 
     print(f"\nAll {checks_passed} checks passed against MiniRedis at {args.host}:{args.port}")
 

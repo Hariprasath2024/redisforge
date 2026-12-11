@@ -1,0 +1,19 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Snapshots: the file format, serializing a Database to bytes and back, and crash-safe file replacement.
+    References Core only. Knows nothing about sockets, RESP or hosting (ARCHITECTURE.md §4.2).
+  -->
+  <ItemGroup>
+    <ProjectReference Include="..\MiniRedis.Core\MiniRedis.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Crc32 for the file checksum. A Microsoft package, part of the .NET libraries family. -->
+    <PackageReference Include="System.IO.Hashing" Version="11.0.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Lets tests inject a failing stream into the atomic write, to simulate a crash halfway through. -->
+    <InternalsVisibleTo Include="MiniRedis.Tests" />
+  </ItemGroup>
+</Project>

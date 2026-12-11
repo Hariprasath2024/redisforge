@@ -24,13 +24,21 @@ public static class ServiceCollectionExtensions
             .Validate(o => o.MaxArguments > 0, "MaxArguments must be positive.")
             .Validate(o => o.ExpiryCycleIntervalMs > 0, "ExpiryCycleIntervalMs must be positive.")
             .Validate(o => o.ExpiryCycleBudget > 0, "ExpiryCycleBudget must be positive.")
+            .Validate(o => !string.IsNullOrWhiteSpace(o.DataDirectory), "DataDirectory must be set.")
+            .Validate(
+                o => !string.IsNullOrWhiteSpace(o.SnapshotFileName) && o.SnapshotFileName == Path.GetFileName(o.SnapshotFileName),
+                "SnapshotFileName must be a plain file name; put the folder in DataDirectory.")
+            .Validate(o => o.SnapshotIntervalSeconds >= 0, "SnapshotIntervalSeconds must be 0 (off) or positive.")
+            .Validate(o => o.SnapshotMinChanges > 0, "SnapshotMinChanges must be positive.")
             .ValidateOnStart(); // fail fast at startup, not on the first client
 
         services.AddSingleton(TimeProvider.System);
 
-        // Registration order = start order; the host stops services in REVERSE order. So on shutdown the
-        // expiry timer stops first, then the TCP server (closing clients), and the executor stops last,
-        // after nothing can enqueue work any more.
+        // Registration order = start order; the host stops services in REVERSE order:
+        //   start: executor → snapshot (loads the file) → TCP server (accepts clients) → expiry timer
+        //   stop:  expiry timer → TCP server (closes clients) → snapshot (final save) → executor
+        // So clients can only connect after the data is loaded, and the final save sees every write while the
+        // executor is still running to serialize it.
         // The executor is chosen from configuration when it is first resolved (ADR-014).
         services.AddSingleton<ICommandExecutor>(sp =>
             sp.GetRequiredService<IOptions<ServerOptions>>().Value.ExecutionMode == ExecutionMode.Lock
@@ -41,6 +49,10 @@ public static class ServiceCollectionExtensions
         // (Registered as a plain IHostedService because AddHostedService refuses the interface type itself.)
         services.AddSingleton<IHostedService>(sp =>
             sp.GetRequiredService<ICommandExecutor>() as IHostedService ?? NoBackgroundWork.Instance);
+
+        services.AddSingleton<SnapshotService>();
+        services.AddHostedService(sp => sp.GetRequiredService<SnapshotService>());
+        services.AddSingleton<ServerCommands>();
 
         services.AddSingleton<TcpServer>();
         services.AddHostedService(sp => sp.GetRequiredService<TcpServer>());

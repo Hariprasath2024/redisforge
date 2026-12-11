@@ -25,6 +25,9 @@ public sealed class SetCommand : ICommand
 
     public int Arity => -3;
 
+
+    public bool IsWrite => true;
+
     public Reply Execute(Database db, ReadOnlySpan<byte[]> args)
     {
         // ---- 1. Parse and validate every option. Nothing is modified until all of them are valid. ----

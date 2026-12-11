@@ -13,6 +13,9 @@ public sealed class SAddCommand : ICommand
 
     public int Arity => -3;
 
+
+    public bool IsWrite => true;
+
     public Reply Execute(Database db, ReadOnlySpan<byte[]> args)
     {
         if (!db.TryGetOrCreate<RedisSet>(RedisKey.From(args[1]), out var set, out var error))

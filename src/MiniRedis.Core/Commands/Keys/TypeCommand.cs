@@ -15,6 +15,9 @@ public sealed class TypeCommand : ICommand
 
     public int Arity => 2;
 
+
+    public bool IsWrite => false;
+
     public Reply Execute(Database db, ReadOnlySpan<byte[]> args) =>
         db.TryGet(RedisKey.From(args[1]), out var value)
             ? new SimpleStringReply(value.TypeName)

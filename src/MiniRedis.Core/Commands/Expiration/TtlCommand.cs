@@ -19,6 +19,9 @@ public sealed class TtlCommand(string name, TimeUnit unit) : ICommand
 
     public int Arity => 2;
 
+
+    public bool IsWrite => false;
+
     public Reply Execute(Database db, ReadOnlySpan<byte[]> args)
     {
         var key = RedisKey.From(args[1]);

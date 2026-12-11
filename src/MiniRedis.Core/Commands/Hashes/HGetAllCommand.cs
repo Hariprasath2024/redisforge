@@ -14,6 +14,9 @@ public sealed class HGetAllCommand : ICommand
 
     public int Arity => 2;
 
+
+    public bool IsWrite => false;
+
     public Reply Execute(Database db, ReadOnlySpan<byte[]> args)
     {
         if (!db.TryGetAs<RedisHash>(RedisKey.From(args[1]), out var hash, out var error))

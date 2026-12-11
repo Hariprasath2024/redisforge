@@ -13,6 +13,9 @@ public sealed class GetCommand : ICommand
 
     public int Arity => 2;
 
+
+    public bool IsWrite => false;
+
     public Reply Execute(Database db, ReadOnlySpan<byte[]> args)
     {
         if (!db.TryGetAs<RedisString>(RedisKey.From(args[1]), out var str, out var error))

@@ -10,6 +10,9 @@ public sealed class LLenCommand : ICommand
 
     public int Arity => 2;
 
+
+    public bool IsWrite => false;
+
     public Reply Execute(Database db, ReadOnlySpan<byte[]> args)
     {
         if (!db.TryGetAs<RedisList>(RedisKey.From(args[1]), out var list, out var error))

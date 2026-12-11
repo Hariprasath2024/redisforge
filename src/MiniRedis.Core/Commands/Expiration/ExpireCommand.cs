@@ -21,6 +21,9 @@ public sealed class ExpireCommand(string name, TimeUnit unit) : ICommand
 
     public int Arity => 3;
 
+
+    public bool IsWrite => true;
+
     public Reply Execute(Database db, ReadOnlySpan<byte[]> args)
     {
         if (!IntegerParser.TryParse(args[2], out long amount))

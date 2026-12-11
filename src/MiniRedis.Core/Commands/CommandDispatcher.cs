@@ -54,7 +54,17 @@ public sealed class CommandDispatcher
             return ErrorReply.WrongArity(command.Name);
         }
 
-        return command.Execute(db, args);
+        Reply reply = command.Execute(db, args);
+
+        // Approximation of Redis's dirty counter: a successful write command counts as one change, even if it
+        // happened to change nothing (SET NX on an existing key). Over-counting only means an extra snapshot;
+        // under-counting could mean lost data, so we err on the safe side.
+        if (command.IsWrite && reply is not ErrorReply)
+        {
+            db.RecordChange();
+        }
+
+        return reply;
     }
 
     private static bool HasValidArity(int arity, int argCount) =>

@@ -13,6 +13,9 @@ public sealed class AppendCommand : ICommand
 
     public int Arity => 3;
 
+
+    public bool IsWrite => true;
+
     public Reply Execute(Database db, ReadOnlySpan<byte[]> args)
     {
         var key = RedisKey.From(args[1]);

@@ -10,6 +10,9 @@ public sealed class SIsMemberCommand : ICommand
 
     public int Arity => 3;
 
+
+    public bool IsWrite => false;
+
     public Reply Execute(Database db, ReadOnlySpan<byte[]> args)
     {
         if (!db.TryGetAs<RedisSet>(RedisKey.From(args[1]), out var set, out var error))

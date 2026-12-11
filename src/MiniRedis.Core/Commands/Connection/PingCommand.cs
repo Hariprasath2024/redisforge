@@ -15,6 +15,9 @@ public sealed class PingCommand : ICommand
 
     public int Arity => -1;
 
+
+    public bool IsWrite => false;
+
     public Reply Execute(Database db, ReadOnlySpan<byte[]> args) => args.Length switch
     {
         1 => Pong,

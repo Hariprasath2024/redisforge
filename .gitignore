@@ -13,6 +13,11 @@ TestResults/
 BenchmarkDotNet.Artifacts/
 coverage*/
 
+# MiniRedis data (snapshots)
+data/
+*.mrdb
+*.mrdb.tmp
+
 # Python (compatibility checks)
 .venv/
 __pycache__/

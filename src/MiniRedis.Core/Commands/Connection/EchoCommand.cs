@@ -10,5 +10,8 @@ public sealed class EchoCommand : ICommand
 
     public int Arity => 2;
 
+
+    public bool IsWrite => false;
+
     public Reply Execute(Database db, ReadOnlySpan<byte[]> args) => new BulkStringReply(args[1]);
 }

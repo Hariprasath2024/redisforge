@@ -77,6 +77,16 @@ After a protocol error the connection is closed, because the server can no longe
 | `COMMAND COUNT` | The number of supported commands. Clients call it on connect |
 | `COMMAND DOCS [name ...]` | An empty array (no docs yet). `redis-cli` calls it on start for hints |
 | `COMMAND` (no subcommand), other subcommands | An error; the full command table is not implemented |
+
+## Server commands (persistence)
+
+Handled by the server, not Core, because they do file I/O (ADR-012, ADR-015).
+
+| Command | Behaviour | Differences from Redis |
+|---|---|---|
+| `SAVE` | `+OK` once the snapshot is durable on disk | Other clients are blocked only while the data is serialized, not during disk I/O |
+| `BGSAVE [SCHEDULE]` | `+Background saving started`, or `-ERR Background save already in progress` | `SCHEDULE` starts the save at once (there is never another background process to wait for) |
+| `LASTSAVE` | Unix time in seconds of the last successful save (or of startup) | — |
 | `QUIT` | `+OK`, then the server closes the connection (handled by the server, not Core) |
 
 ## Supported commands
@@ -98,6 +108,8 @@ After a protocol error the connection is closed, because the server can no longe
 | `SMEMBERS key`, `SISMEMBER key member` | Phase 2 | — |
 | `HSET key field value [field value ...]` | Phase 2 | — |
 | `HGET key field`, `HDEL key field [field ...]`, `HGETALL key` | Phase 2 | — |
+| `DBSIZE` | Phase 7 | — (like Redis, may include expired keys not yet reclaimed) |
+| `FLUSHDB [ASYNC\|SYNC]` | Phase 7 | Always synchronous |
 | `TYPE key` | Phase 2 | Only `string`, `list`, `set`, `hash` and `none` exist |
 | `DEL key [key ...]` | Phase 1 | — |
 | `EXISTS key [key ...]` | Phase 1 | — |

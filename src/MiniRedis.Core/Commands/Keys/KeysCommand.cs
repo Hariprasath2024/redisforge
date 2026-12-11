@@ -18,6 +18,9 @@ public sealed class KeysCommand : ICommand
 
     public int Arity => 2;
 
+
+    public bool IsWrite => false;
+
     public Reply Execute(Database db, ReadOnlySpan<byte[]> args)
     {
         ReadOnlySpan<byte> pattern = args[1];

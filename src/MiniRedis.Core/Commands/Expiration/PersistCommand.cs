@@ -13,6 +13,9 @@ public sealed class PersistCommand : ICommand
 
     public int Arity => 2;
 
+
+    public bool IsWrite => true;
+
     public Reply Execute(Database db, ReadOnlySpan<byte[]> args) =>
         new IntegerReply(db.Persist(RedisKey.From(args[1])) ? 1 : 0);
 }

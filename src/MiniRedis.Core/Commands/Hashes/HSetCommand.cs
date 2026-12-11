@@ -13,6 +13,9 @@ public sealed class HSetCommand : ICommand
 
     public int Arity => -4;
 
+
+    public bool IsWrite => true;
+
     public Reply Execute(Database db, ReadOnlySpan<byte[]> args)
     {
         // "HSET key f1 v1 f2" has an unpaired field. Arity -4 only checks the minimum, so the

@@ -54,6 +54,8 @@ public static class BuiltInCommands
         new ExistsCommand(),
         new KeysCommand(),
         new TypeCommand(),
+        new DbSizeCommand(),
+        new FlushDbCommand(),
 
         // Expiration
         new ExpireCommand("EXPIRE", TimeUnit.Seconds),

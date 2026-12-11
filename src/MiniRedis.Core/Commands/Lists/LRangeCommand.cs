@@ -22,6 +22,9 @@ public sealed class LRangeCommand : ICommand
 
     public int Arity => 4;
 
+
+    public bool IsWrite => false;
+
     public Reply Execute(Database db, ReadOnlySpan<byte[]> args)
     {
         if (!IntegerParser.TryParse(args[2], out long start) || !IntegerParser.TryParse(args[3], out long stop))

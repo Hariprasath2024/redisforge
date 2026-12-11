@@ -22,6 +22,9 @@ public sealed class ListPushCommand(string name, ListEnd end) : ICommand
 
     public int Arity => -3;
 
+
+    public bool IsWrite => true;
+
     public Reply Execute(Database db, ReadOnlySpan<byte[]> args)
     {
         if (!db.TryGetOrCreate<RedisList>(RedisKey.From(args[1]), out var list, out var error))

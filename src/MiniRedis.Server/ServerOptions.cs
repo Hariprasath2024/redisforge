@@ -44,4 +44,25 @@ public sealed class ServerOptions
 
     /// <summary>Maximum expiry-heap entries examined per cycle, which bounds how long one cycle blocks commands.</summary>
     public int ExpiryCycleBudget { get; set; } = 200;
+
+    /// <summary>
+    /// Folder for the snapshot file (Redis <c>dir</c>). A relative path is resolved against the current working
+    /// directory, as in Redis. Created on the first save.
+    /// </summary>
+    public string DataDirectory { get; set; } = "data";
+
+    /// <summary>Snapshot file name inside <see cref="DataDirectory"/> (Redis <c>dbfilename</c>).</summary>
+    public string SnapshotFileName { get; set; } = "dump.mrdb";
+
+    /// <summary>
+    /// How often to check whether a background snapshot is due, in seconds. 0 turns periodic snapshots off.
+    /// Together with <see cref="SnapshotMinChanges"/> this is a simplified Redis <c>save 60 1</c> rule.
+    /// </summary>
+    public int SnapshotIntervalSeconds { get; set; } = 60;
+
+    /// <summary>A periodic snapshot is taken only if at least this many write commands ran since the last one.</summary>
+    public int SnapshotMinChanges { get; set; } = 1;
+
+    /// <summary>Save a final snapshot during graceful shutdown (Ctrl+C, <c>docker stop</c>).</summary>
+    public bool SaveOnShutdown { get; set; } = true;
 }

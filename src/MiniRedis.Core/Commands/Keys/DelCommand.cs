@@ -13,6 +13,9 @@ public sealed class DelCommand : ICommand
 
     public int Arity => -2;
 
+
+    public bool IsWrite => true;
+
     public Reply Execute(Database db, ReadOnlySpan<byte[]> args)
     {
         long removed = 0;

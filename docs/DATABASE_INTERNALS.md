@@ -359,7 +359,71 @@ subtle bugs. The payoff is parallel execution, but commands take microseconds, w
 is far longer. This is the same reasoning that keeps Redis single-threaded.
 
 ## 5. Persistence (Phase 7)
-*Planned:* snapshot format, crash safety, recovery.
+
+### 5.1 The write path
+
+```text
+SAVE / BGSAVE / timer / shutdown
+        │
+        ▼  executor work item: clients wait for this part only
+SnapshotWriter.Serialize(db) ──► SegmentedMemoryStream (1 MB pooled segments) + ChangeCount
+        │
+        ▼  background: clients are served normally
+write dump.mrdb.tmp ──► fsync ──► rename over dump.mrdb ──► record ChangeCount and LASTSAVE
+```
+
+The format is described in `SnapshotFormat.cs` and ADR-008, and the strategy in ADR-015.
+
+### 5.2 What a crash leaves behind
+
+| Crash during… | On disk afterwards | On restart |
+|---|---|---|
+| Serialization (in memory) | The previous snapshot, untouched | Previous snapshot loaded |
+| Writing `.tmp` | Previous snapshot plus a partial `.tmp` | Previous snapshot loaded; `.tmp` ignored, and overwritten by the next save |
+| Between fsync and rename | Previous snapshot plus a complete `.tmp` | Previous snapshot loaded |
+| After the rename | The new snapshot | New snapshot loaded |
+
+The snapshot file is **never** opened for writing. It is only ever replaced whole, by a rename.
+
+### 5.3 Why fsync, and why a checksum anyway
+
+- **The page cache.** `Write` returns once the bytes are in the OS page cache. The OS writes them to disk later,
+  in any order it likes. Without an fsync before the rename, the OS could persist the rename (a tiny metadata
+  write) before the data. After a power cut, `dump.mrdb` would exist but hold zeros or garbage. This happened in
+  practice with ext4 in 2009.
+- **The checksum** catches what atomic renames cannot:
+  - bit rot on the disk
+  - a file truncated by a careless copy or a full disk
+  - the missing directory fsync (below)
+  - bugs in our own writer
+- The exhaustive tests flip every byte and cut the file at every length, and every one of those files is
+  rejected. The mutation test that removed the CRC showed something more: a flipped byte in the created-at
+  timestamp is *structurally* valid, so the checksum is the **only** defence there.
+
+**Known gap: the directory fsync.** On Linux, a rename is only durable once the *directory* is fsynced.
+.NET has no portable API for that. After a power cut you may get the previous snapshot back: still valid,
+just older.
+
+### 5.4 Loading
+
+1. Check the magic.
+2. Stream the file once to verify the CRC.
+3. Parse every entry into a list, validating each length against the bytes that remain, so a lying length
+   cannot cause a huge allocation. Duplicates and empty collections are rejected too.
+4. Only after all of that succeeds, apply the list to the empty database in one executor work item.
+   Keys whose TTL passed while the server was down are skipped.
+
+A damaged file stops the server with a clear message (ADR-015). It is never silently replaced.
+
+### 5.5 How real Redis differs
+
+| | Redis RDB | MiniRedis |
+|---|---|---|
+| Non-blocking snapshot | `fork()` plus OS copy-on-write | Serialize to memory on the executor, write in the background |
+| Format | Compact encodings, optional LZF compression, CRC64 | Plain length-prefixed entries, CRC32 |
+| `SAVE` | Blocks the whole server until the file is written | Blocks other clients only while serializing |
+| Change tracking | `server.dirty`, counted per change | `ChangeCount`, counted per successful write command (may over-count) |
+| Append-only file | Yes (AOF, optionally combined with RDB) | Not implemented |
 
 ## 6. Memory layout and overhead (Phase 8)
 *Planned:* measured bytes per key, allocation profile.

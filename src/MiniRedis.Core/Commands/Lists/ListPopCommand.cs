@@ -24,6 +24,9 @@ public sealed class ListPopCommand(string name, ListEnd end) : ICommand
 
     public int Arity => -2;
 
+
+    public bool IsWrite => true;
+
     public Reply Execute(Database db, ReadOnlySpan<byte[]> args)
     {
         if (args.Length > 3)

@@ -28,6 +28,7 @@ internal sealed class ClientConnection(
     long id,
     TcpClient client,
     ICommandExecutor executor,
+    ServerCommands serverCommands,
     ProtocolLimits limits,
     ILogger logger)
 {
@@ -112,7 +113,8 @@ internal sealed class ClientConnection(
                 return false;
             }
 
-            Reply reply = await executor.ExecuteCommandAsync(arguments, cancellationToken);
+            Reply reply = await serverCommands.TryExecuteAsync(arguments, cancellationToken)
+                ?? await executor.ExecuteCommandAsync(arguments, cancellationToken);
             RespWriter.Write(_output, reply);
         }
 

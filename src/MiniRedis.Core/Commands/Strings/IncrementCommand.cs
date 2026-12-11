@@ -51,6 +51,9 @@ public sealed class IncrementCommand : ICommand
 
     public int Arity => _hasAmount ? 3 : 2;
 
+
+    public bool IsWrite => true;
+
     public Reply Execute(Database db, ReadOnlySpan<byte[]> args)
     {
         long delta = 1;
