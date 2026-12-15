@@ -35,8 +35,8 @@ differ from real Redis, the docs say so explicitly.
 | **Correctness first** | Supported commands match the documented Redis behaviour (reply type, edge cases). Every deviation is documented. |
 | **Atomicity** | A command is never observed half-applied by another client. |
 | **Binary safety** | Keys and values are arbitrary bytes, not just UTF-8 text. |
-| **Performance** | No fixed number is promised up front. It is *measured* in Phase 8 against real Redis on the same machine with the same tool. Target: single-key operations well under 1 ms on localhost. |
-| **Memory** | Per-key overhead is measured and documented (Phase 8). |
+| **Performance** | No fixed number is promised up front; Phase 8 measures it ([BENCHMARKS.md](BENCHMARKS.md)). Target: single-key operations well under 1 ms on localhost, met: p99 0.7–0.9 ms at 50 connections, about 210k req/s without pipelining. The comparison with real Redis waits for Docker. |
+| **Memory** | Measured in Phase 8: 143 bytes for a small string key, 1,351 for a 10-field hash ([DATABASE_INTERNALS.md §6](DATABASE_INTERNALS.md)). |
 | **Durability** | Point-in-time snapshots: writes after the last snapshot can be lost (same trade-off as Redis RDB). A crash *during* a snapshot must never corrupt the previous snapshot. |
 | **Robustness** | Malformed or oversized input leads to an error reply or a closed connection, never a crashed server. |
 | **Security** | No AUTH, no TLS. Binds to `127.0.0.1` by default. Never expose it to the internet. |
@@ -173,7 +173,8 @@ redisforge/
 ├── tests/
 │   └── MiniRedis.Tests/           # Phase 1 (unit), later integration
 └── benchmarks/
-    └── MiniRedis.Benchmarks/      # Phase 8
+    ├── MiniRedis.Benchmarks/      # Phase 8: BenchmarkDotNet + memory per key
+    └── MiniRedis.LoadTest/        # Phase 8: TCP load generator (black box)
 ```
 
 ### 4.2 Module responsibilities
@@ -185,7 +186,8 @@ redisforge/
 | **MiniRedis.Persistence** | Snapshot file format, writing and reading snapshots, checksums, crash-safe file replacement | Sockets, RESP |
 | **MiniRedis.Server** | Generic Host, configuration, logging, `TcpListener`, connection lifecycle, the command executor loop, background timers, graceful shutdown. **Composition root**: the only place that wires everything together | Command semantics (it delegates to Core) |
 | **MiniRedis.Tests** | Unit tests (Core, Protocol, Persistence), integration tests (real TCP), concurrency tests | — |
-| **MiniRedis.Benchmarks** | BenchmarkDotNet micro-benchmarks, load generator | — |
+| **MiniRedis.Benchmarks** | BenchmarkDotNet micro-benchmarks (dispatcher, parser, writer, executors, snapshot), memory per key | — |
+| **MiniRedis.LoadTest** | Load generator over TCP: closed and open loop, latency histogram, coordinated-omission correction | Every MiniRedis project: it only speaks RESP, so it can measure real Redis too |
 
 ### 4.3 Dependency flow
 
@@ -207,8 +209,12 @@ flowchart TD
     tests -.-> proto
     tests -.-> pers
     tests -.-> coreP
+    bench -.-> srv
+    bench -.-> pers
     bench -.-> proto
     bench -.-> coreP
+    load["MiniRedis.LoadTest<br/>no project dependencies"]
+    tests -.-> load
 ```
 
 Rules:
@@ -238,7 +244,7 @@ Rules:
 |---|---|---|---|
 | Runtime | **.NET 10 (LTS)** | .NET 8 (support ended Nov 2026), .NET 9 (STS) | Supported LTS; same APIs as the brief |
 | Solution file | **`.slnx`** | `.sln` | Readable XML; the default in the .NET 10 SDK |
-| Networking | **`TcpListener` + `NetworkStream`** (Phase 4); maybe `System.IO.Pipelines` (Phase 8) | Raw `Socket`; Kestrel connection middleware | Kestrel would hide exactly what we want to learn |
+| Networking | **`TcpListener` + `NetworkStream`** (Phase 4). Phase 8 kept it: the profile found no buffer cost worth `System.IO.Pipelines` (ADR-011) | Raw `Socket`; Kestrel connection middleware | Kestrel would hide exactly what we want to learn |
 | Hand-off to executor | **`System.Threading.Channels`** | `BlockingCollection` (blocks threads); `ConcurrentQueue` + `SemaphoreSlim` (reinventing channels) | Async, allocation-light, supports backpressure |
 | Hosting | **.NET Generic Host** (Server only) | Hand-written `Main` | DI, configuration, logging and graceful Ctrl+C shutdown out of the box |
 | Time | **`TimeProvider`** | `DateTime.UtcNow` everywhere; custom `IClock` | Built into .NET; `FakeTimeProvider` makes TTL tests deterministic |

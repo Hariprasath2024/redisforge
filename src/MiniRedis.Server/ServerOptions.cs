@@ -21,7 +21,7 @@ public sealed class ServerOptions
     public int MaxClients { get; set; } = 10_000;
 
     /// <summary>
-    /// Capacity of the queue in front of the executor. When full, connections wait to enqueue: backpressure
+    /// Capacity of the queue in front of the executor, in work items (a pipelined batch is one item). When full, connections wait to enqueue: backpressure
     /// instead of unbounded memory growth.
     /// </summary>
     public int CommandQueueCapacity { get; set; } = 10_000;

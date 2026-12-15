@@ -36,6 +36,7 @@ internal sealed class ClientConnection(
 
     private static readonly SimpleStringReply QuitReply = new("OK");
 
+    private readonly CommandBatch _batch = new(); // always empty between reads
     private readonly ArrayBufferWriter<byte> _output = new(InitialBufferSize);
     private byte[] _input = new byte[InitialBufferSize];
     private int _start; // first unparsed byte
@@ -78,6 +79,11 @@ internal sealed class ClientConnection(
     }
 
     /// <summary>Executes every complete command in the input buffer. Returns <c>false</c> to close the connection.</summary>
+    /// <remarks>
+    /// Database commands are collected in <c>_batch</c> and executed together (ADR-016). Replies must keep the
+    /// order of the commands, so anything that produces a reply another way (an error, <c>QUIT</c>, a server
+    /// command) first runs what was collected before it.
+    /// </remarks>
     private async Task<bool> ProcessBufferedCommandsAsync(CancellationToken cancellationToken)
     {
         while (_start < _end)
@@ -88,9 +94,12 @@ internal sealed class ClientConnection(
             switch (result.Status)
             {
                 case ParseStatus.Incomplete:
+                    await ExecuteBatchAsync(cancellationToken);
                     return true; // keep the partial command and wait for more bytes
 
                 case ParseStatus.Error:
+                    await ExecuteBatchAsync(cancellationToken);
+
                     // After a framing error we can no longer tell where the next command starts, so we cannot
                     // safely continue. Report the error and close, like Redis does.
                     logger.LogWarning("Client {ClientId} protocol error: {Error}", id, result.ErrorMessage);
@@ -109,16 +118,44 @@ internal sealed class ClientConnection(
             if (Ascii.EqualsIgnoreCase(arguments[0], "QUIT"u8))
             {
                 // Connection-level command: Core knows nothing about connections, so it is handled here.
+                await ExecuteBatchAsync(cancellationToken);
                 RespWriter.Write(_output, QuitReply);
                 return false;
             }
 
-            Reply reply = await serverCommands.TryExecuteAsync(arguments, cancellationToken)
-                ?? await executor.ExecuteCommandAsync(arguments, cancellationToken);
-            RespWriter.Write(_output, reply);
+            if (ServerCommands.Handles(arguments[0]))
+            {
+                await ExecuteBatchAsync(cancellationToken);
+                RespWriter.Write(_output, await serverCommands.ExecuteAsync(arguments, cancellationToken));
+                continue;
+            }
+
+            _batch.Add(arguments);
+            if (_batch.IsFull)
+            {
+                await ExecuteBatchAsync(cancellationToken);
+            }
         }
 
+        await ExecuteBatchAsync(cancellationToken);
         return true;
+    }
+
+    /// <summary>Runs the collected commands in one executor turn and writes their replies. No-op if there are none.</summary>
+    private async ValueTask ExecuteBatchAsync(CancellationToken cancellationToken)
+    {
+        if (_batch.Count == 0)
+        {
+            return;
+        }
+
+        await executor.ExecuteBatchAsync(_batch, cancellationToken);
+        for (int i = 0; i < _batch.Replies.Count; i++)
+        {
+            RespWriter.Write(_output, _batch.Replies[i]);
+        }
+
+        _batch.Clear();
     }
 
     /// <summary>Ensures there is free space after <c>_end</c> for the next read.</summary>

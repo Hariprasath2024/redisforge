@@ -1,5 +1,4 @@
 using Microsoft.Extensions.Logging;
-using MiniRedis.Core.Replies;
 using MiniRedis.Core.Storage;
 
 namespace MiniRedis.Server;
@@ -40,8 +39,14 @@ public sealed class LockCommandExecutor(TimeProvider timeProvider, ILogger<LockC
     private readonly SafeCommandRunner _runner = new(logger);
 
     /// <inheritdoc/>
-    public Task<Reply> ExecuteCommandAsync(byte[][] arguments, CancellationToken cancellationToken) =>
-        RunAsync(db => _runner.Execute(db, arguments), cancellationToken);
+    public Task ExecuteBatchAsync(CommandBatch batch, CancellationToken cancellationToken) =>
+        RunAsync(
+            db =>
+            {
+                batch.Run(arguments => _runner.Execute(db, arguments));
+                return true;
+            },
+            cancellationToken);
 
     /// <inheritdoc/>
     /// <remarks>Synchronous under the hood: the returned task is already complete.</remarks>

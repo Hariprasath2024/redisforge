@@ -1,4 +1,3 @@
-using MiniRedis.Core.Replies;
 using MiniRedis.Core.Storage;
 
 namespace MiniRedis.Server;
@@ -17,12 +16,19 @@ namespace MiniRedis.Server;
 /// </remarks>
 public interface ICommandExecutor
 {
-    /// <summary>Executes a client command and returns its reply. A command that throws yields an error reply.</summary>
-    Task<Reply> ExecuteCommandAsync(byte[][] arguments, CancellationToken cancellationToken);
+    /// <summary>
+    /// Executes a connection's commands in order, as one work item, and fills <see cref="CommandBatch.Replies"/>.
+    /// A command that throws yields an error reply; the commands after it still run.
+    /// </summary>
+    /// <remarks>
+    /// The token only cancels waiting for a place in the queue. Once queued, the commands run even if the client
+    /// disconnects meanwhile (Redis behaves the same).
+    /// </remarks>
+    Task ExecuteBatchAsync(CommandBatch batch, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Runs arbitrary work with exclusive access to the database: used for client commands, the expiry cycle,
-    /// and in tests to inspect the database safely.
+    /// Runs arbitrary work with exclusive access to the database: used for the expiry cycle, snapshots, and in
+    /// tests to inspect the database safely.
     /// </summary>
     Task<T> RunAsync<T>(Func<Database, T> work, CancellationToken cancellationToken);
 }

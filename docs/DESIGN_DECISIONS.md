@@ -21,6 +21,7 @@ we add a new ADR that supersedes the old one instead of rewriting history.
 | 013 | Stateless, two-pass RESP request parser | Accepted |
 | 014 | Lock-based executor as a switchable comparison | Accepted (experiment) |
 | 015 | Snapshots: serialize on the executor, write in the background | Accepted |
+| 016 | One executor hand-off per pipelined batch | Implemented, throughput gain pending measurement |
 
 ---
 
@@ -34,7 +35,8 @@ we add a new ADR that supersedes the old one instead of rewriting history.
 **Alternatives.** .NET 8: unsupported. .NET 9: Standard Term Support, a shorter window.
 
 **Consequences.** Every API in the brief exists unchanged. We also gain newer features,
-such as `System.Threading.Lock` and `Dictionary` alternate lookups, which we may use in Phase 8.
+such as `System.Threading.Lock` (used by the lock executor, ADR-014) and `Dictionary` alternate lookups.
+Phase 8 did not need the alternate lookups: the profile showed the command-name lookup at 0.02% of CPU time.
 Tests use xUnit v3 (4.x), which runs on **Microsoft.Testing.Platform**. The .NET 10 SDK requires
 opting in to it for `dotnet test`, which `global.json` does (`"test": { "runner": "Microsoft.Testing.Platform" }`).
 
@@ -69,7 +71,9 @@ Background jobs (expiry, snapshots) are posted into the same channel.
   (Phase 6 found that this costs throughput, not correctness. The socket send is asynchronous, so a client that
   stops reading does not stall the executor even without the option. A mutation test confirmed it.)
 - Phase 6 built option B behind a setting (ADR-014) and verified the atomicity claim with concurrent
-  invariant tests against both A and B. Phase 8 benchmarks them.
+  invariant tests against both A and B. Phase 8 measured them (BENCHMARKS.md §5). The lock had about 10% more
+  throughput and twice the p99 latency. The hand-off was the main cost of A, so Phase 8 sends one hand-off per
+  pipelined batch instead of one per command (ADR-016).
 
 **Redis comparison.** Redis executes commands on one main thread. Since Redis 6 it can
 optionally use I/O threads for socket reads and writes. Our design is the same idea at a high level,
@@ -241,7 +245,8 @@ you, with `ReadOnlySequence<byte>` spanning multiple pooled segments. It is more
 exactly the mechanics this project exists to teach, and parsing across segments is harder to read.
 
 **Consequences.** Simple, visible code. Buffers are per connection and not pooled; a connection that once
-received a large command keeps the large buffer. Phase 8 may migrate to Pipelines and measure the gain.
+received a large command keeps the large buffer. Phase 8 kept the manual buffers: the profile showed no
+buffer or copying cost in the top findings (BENCHMARKS.md §6), so Pipelines would add complexity for no measured gain.
 
 ---
 
@@ -278,7 +283,8 @@ read and to test.
 
 **Consequences.**
 - An incomplete command is rescanned on each read. Headers are tiny, and the scan skips over bulk data by
-  length without reading it, so the cost is small. Phase 8 can measure it.
+  length without reading it, so the cost is small. Phase 8 measured a complete 64-byte `SET` at 102 ns, and
+  a 1 MB value at 154 µs, which is mostly the copy of the megabyte (BENCHMARKS.md §4).
 - Memory is allocated only for commands that fully arrived, so lying length headers cost nothing.
 - The function is pure, so tests can feed it any chunking. A random-split model test checks that every
   split of the same bytes gives the same commands.
@@ -302,7 +308,7 @@ The claim "every command is atomic" also needed evidence, not just reasoning.
 Every concurrency test runs against both modes. Option C (`ConcurrentDictionary` with per-key locks) is
 documented in DATABASE_INTERNALS.md §4.7 but not built. It would mean rewriting every type in Core.
 
-**Trade-offs** (Phase 8 measures them):
+**Trade-offs** (Phase 8 measured them in BENCHMARKS.md §4.1 and §5):
 
 | | Channel | Lock |
 |---|---|---|
@@ -312,8 +318,13 @@ documented in DATABASE_INTERNALS.md §4.7 but not built. It would mean rewriting
 | Overload | Bounded queue, so backpressure | Unbounded: every connection piles up on the lock |
 
 **Consequences.** The default stays `Channel`. `Lock` exists to measure against and to teach from, and both are
-covered by the same tests. `SemaphoreSlim.WaitAsync` would remove the blocking downside of the lock. It is the
-next variant to try if Phase 8 shows that the hand-off cost matters.
+covered by the same tests. `SemaphoreSlim.WaitAsync` would remove the blocking downside of the lock.
+
+**Measured in Phase 8.** The hand-off costs 480–1,240 ns per command against 84–140 ns for the lock. Over TCP
+the lock had about 10% more throughput at pipeline 1 and about 25% more at pipeline 16, but twice the p99
+latency (1.6 ms vs 0.8 ms), which is the unfairness in the table above. The default stays `Channel`: a
+predictable tail matters more for a database than the best average, and batching (ADR-016) attacks the
+hand-off cost directly.
 
 ---
 
@@ -347,11 +358,57 @@ pace. .NET cannot fork.
 | D. Persistent or copy-on-write data structures | Almost nothing | Rewrites every type in Core. This is the only true equivalent of `fork()`, and a possible future step |
 
 **Consequences.**
-- **Blocking time:** grows with the dataset size. Every save logs it ("clients blocked for N ms"), and Phase 8
-  measures it.
+- **Blocking time:** grows with the dataset size. Every save logs it ("clients blocked for N ms"). Phase 8
+  measured serialization at 0.41 ms for 10k keys, 4.4 ms for 100k and 44.6 ms for 1M: linear, about 45 ns
+  per key. The latency spike seen by clients during a save is still to be measured (BENCHMARKS.md §9).
 - **Memory:** about one extra copy of the dataset in serialized form, held only while the file is written.
 - **Corrupt file at startup:** the server refuses to start. It never starts empty, because the next save would
   replace the damaged file and destroy data that could still be recovered.
 - **Change counter:** monotonic (`Database.ChangeCount`). A save records the count it *captured*, so writes made
   while the file is being written still count as unsaved.
 - **No AOF:** writes after the last snapshot are lost in a crash. This is the documented RDB trade-off.
+
+---
+
+## ADR-016: One executor hand-off per pipelined batch
+
+**Context.** The Phase 8 profile showed that the executor hand-off (a work item, a closure, a
+`TaskCompletionSource` and a thread-pool hop) costs 480–1,240 ns, while a `GET` costs 65 ns. A client that
+pipelines 16 commands paid for 16 hand-offs, and the thread pool ran 440k–660k work items per second.
+
+**Decision.** `ClientConnection` collects every complete command from one socket read into a `CommandBatch`
+(at most 128 commands) and sends the whole batch to the executor as **one** work item. The executor runs the
+commands one after another and stores one reply per command. The connection then writes the replies in order.
+
+Replies must stay in request order, so the batch is flushed (run and its replies written) **before** anything
+that replies another way:
+
+| Before... | Why |
+|---|---|
+| a server command (`SAVE`, `BGSAVE`, `LASTSAVE`) | It runs as its own work item, so a `SAVE` must see the writes pipelined before it, and none after |
+| `QUIT` | Its `+OK` must come after the earlier replies, and the connection closes right after |
+| a protocol error | The error reply must come after the earlier replies, and the connection closes right after |
+| an incomplete command | The rest has not arrived yet; earlier commands must not wait for it |
+
+**The cap of 128** bounds the time a batch holds the executor (about 128 × 65 ns ≈ 8 µs of plain commands),
+so one pipelining client cannot starve the others for long. Redis has a similar idea: it processes a client's
+whole query buffer, but stops after a time budget.
+
+**Alternatives.**
+
+| Option | Why not |
+|---|---|
+| Keep one hand-off per command | Measured as the largest cost after the token contention |
+| No cap | A client pipelining 100,000 commands would hold the executor for milliseconds |
+| Merge batches from **different** connections in the executor | More complex, and the executor already drains many items without sleeping when it is busy |
+
+**Consequences.**
+- A pipelined batch is atomic with respect to other clients, which is a stronger guarantee than Redis gives.
+  Nothing relies on it: it is a side effect, not a feature. In Redis, `MULTI`/`EXEC` is the documented way to
+  get atomic groups, and MiniRedis does not promise this either.
+- Errors stay per command: a failing command gets its error reply and the rest of the batch still runs
+  (`BatchingTests`).
+- `CommandQueueCapacity` now counts work items, so one item can be up to 128 commands.
+- Without pipelining (one command per read), a batch holds one command and nothing changes.
+- **Pending:** the throughput gain. The first measurement was made on battery power and was discarded
+  (BENCHMARKS.md §2). If the gain at pipeline 16 is under the noise level, the change is reverted.

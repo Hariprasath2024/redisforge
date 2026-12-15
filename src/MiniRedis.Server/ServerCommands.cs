@@ -17,8 +17,17 @@ public sealed class ServerCommands(SnapshotService snapshots)
     private static readonly ErrorReply SaveFailed = new("ERR snapshot failed, see the server log for details");
     private static readonly SimpleStringReply BackgroundSaveStarted = new("Background saving started");
 
-    /// <summary>Executes a server command, or returns <c>null</c> if <paramref name="arguments"/> is not one.</summary>
-    public async ValueTask<Reply?> TryExecuteAsync(byte[][] arguments, CancellationToken cancellationToken)
+    /// <summary>
+    /// Whether this is a server command. The connection must know BEFORE running it, because commands it batched
+    /// earlier have to run first: in the pipeline <c>SET k v</c>, <c>SAVE</c>, the snapshot must contain k.
+    /// </summary>
+    public static bool Handles(ReadOnlySpan<byte> name) =>
+        Ascii.EqualsIgnoreCase(name, "SAVE"u8)
+        || Ascii.EqualsIgnoreCase(name, "BGSAVE"u8)
+        || Ascii.EqualsIgnoreCase(name, "LASTSAVE"u8);
+
+    /// <summary>Executes a server command. Only call it if <see cref="Handles"/> returned <c>true</c>.</summary>
+    public async ValueTask<Reply> ExecuteAsync(byte[][] arguments, CancellationToken cancellationToken)
     {
         ReadOnlySpan<byte> name = arguments[0];
 
@@ -56,6 +65,6 @@ public sealed class ServerCommands(SnapshotService snapshots)
                 : ErrorReply.WrongArity("LASTSAVE");
         }
 
-        return null;
+        throw new ArgumentException("Not a server command.", nameof(arguments));
     }
 }

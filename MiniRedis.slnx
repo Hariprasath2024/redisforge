@@ -1,4 +1,8 @@
 <Solution>
+  <Folder Name="/benchmarks/">
+    <Project Path="benchmarks/MiniRedis.Benchmarks/MiniRedis.Benchmarks.csproj" />
+    <Project Path="benchmarks/MiniRedis.LoadTest/MiniRedis.LoadTest.csproj" />
+  </Folder>
   <Folder Name="/src/">
     <Project Path="src/MiniRedis.Core/MiniRedis.Core.csproj" />
     <Project Path="src/MiniRedis.Persistence/MiniRedis.Persistence.csproj" />

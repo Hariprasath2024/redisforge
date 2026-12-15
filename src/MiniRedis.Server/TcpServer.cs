@@ -107,10 +107,14 @@ public sealed class TcpServer(
             client.NoDelay = true; // send small replies immediately instead of waiting to batch them (Nagle)
             logger.LogDebug("Client {ClientId} connected from {RemoteEndPoint}", clientId, client.Client.RemoteEndPoint);
 
+            // Every pending socket read and write registers a callback with its token, under a lock inside the
+            // token's source. With one shared token, all connections contend for that one lock. A linked source per
+            // connection registers with the shared token once and gives each connection its own, uncontended lock.
+            using var connectionStopping = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
             var connection = new ClientConnection(clientId, client, executor, serverCommands, limits, logger);
             try
             {
-                await connection.RunAsync(stoppingToken);
+                await connection.RunAsync(connectionStopping.Token);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {

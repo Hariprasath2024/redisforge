@@ -68,7 +68,8 @@ entry is re-bucketed in one go, an O(n) pause. Spread over all inserts, that is 
 
 Why does Redis rehash incrementally? Because it is single-threaded: copying 10 million keys in one go
 would freeze every client for a long time. MiniRedis has the same single-executor design, so this is a
-real latency risk. We accept it for now and measure it in Phase 8.
+real latency risk. We accept it. Phase 8 did not isolate the resize pause; the closest measurement is the snapshot,
+which also walks every key once: 44.6 ms for 1M keys (BENCHMARKS.md §4).
 
 ### 1.5 Complexity of Phase 1 commands
 
@@ -78,17 +79,10 @@ real latency risk. We accept it for now and measure it in Phase 8.
 | `DEL k1..kN`, `EXISTS k1..kN` | O(N) | N = number of keys given |
 | `KEYS pattern` | O(total keys × match cost) | Blocks every client while running |
 
-### 1.6 Rough memory cost of one small string key (64-bit, estimate)
+### 1.6 Memory cost of one small string key
 
-| Part | Bytes |
-|---|---|
-| Dictionary entry (hash + next + key ref + value ref) + bucket slot | 24 + 4 |
-| Key `byte[]` (object header + length + data, padded) | ~32 |
-| `RedisString` object | ~24 |
-| Value `byte[]` | ~32 |
-| **Total** | **~115**, plus unused capacity after a resize |
-
-These are estimates. Phase 8 measures the real numbers.
+The Phase 1 estimate was ~115 bytes. The measurement in Phase 8 is **143 bytes** for a 12-byte key with an
+8-byte value. The breakdown, and why the estimate was low, are in §6.
 
 ## 2. Value types and encodings (Phase 2)
 
@@ -165,7 +159,7 @@ Redis switches the **internal encoding** of small values to save memory (`OBJECT
 A listpack stores elements back to back in a single allocation. Lookup is O(n), but for 128 small
 items a linear scan over contiguous memory beats a hash table, and it uses a fraction of the memory.
 MiniRedis uses one encoding per type: simpler, faster for large collections, and much heavier for
-small ones. We will measure that gap in Phase 8.
+small ones. Phase 8 measured the cost: a 10-field hash takes 1,351 bytes (§6).
 
 ## 3. Expiration (Phase 3)
 
@@ -265,15 +259,19 @@ bucket. .NET's `Dictionary` does not.
 ```text
 ClientConnection                         ChannelCommandExecutor (single reader)
   ReadAsync → bytes appended to buffer
-  parse a complete command
-  ExecuteCommandAsync(args) ─ WriteAsync ─► Channel (bounded 10,000)
+  parse every complete command → CommandBatch (up to 128)
+  ExecuteBatchAsync(batch) ─ WriteAsync ─► Channel (bounded 10,000 work items)
      awaits TaskCompletionSource ◄─┐         │
                                    │         ▼
-                                   │      dispatcher.Execute(db, args)
-                                   └──── SetResult(reply)   (continuation goes to the thread pool)
-  RespWriter → output buffer
-  one WriteAsync per batch of commands
+                                   │      for each command: dispatcher.Execute(db, args)
+                                   └──── SetResult         (continuation goes to the thread pool)
+  RespWriter → output buffer, one reply per command, in order
+  one WriteAsync per read
 ```
+
+A pipelined client's commands share one hand-off (ADR-016). Anything that replies another way, such as a
+server command (`SAVE`), `QUIT` or a protocol error, first runs the commands batched before it, so replies keep
+their order.
 
 ### 4.3 Why it is correct without locks
 
@@ -293,8 +291,9 @@ ClientConnection                         ChannelCommandExecutor (single reader)
   pressure moves back to the clients' TCP windows (backpressure).
 - **Exception isolation.** An exception in a command completes that work item with an error. The client gets
   `-ERR internal error`, the error is logged, and the loop continues.
-- **Cost.** Each command costs a hand-off: a work item, a closure, a `TaskCompletionSource` and a thread-pool
-  hop. This is the price of lock-free correctness, and Phase 8 measures it.
+- **Cost.** Each hand-off costs a work item, a closure, a `TaskCompletionSource` and a thread-pool hop.
+  Phase 8 measured it at 480–1,240 ns, against 65 ns for the `GET` itself. That is why batching pays off
+  (BENCHMARKS.md).
 
 ### 4.5 How real Redis differs
 
@@ -426,4 +425,55 @@ A damaged file stops the server with a clear message (ADR-015). It is never sile
 | Append-only file | Yes (AOF, optionally combined with RDB) | Not implemented |
 
 ## 6. Memory layout and overhead (Phase 8)
-*Planned:* measured bytes per key, allocation profile.
+
+### 6.1 Measured bytes per key
+
+Live heap after a full GC, with 1,000,000 keys of 12 bytes each, divided by the number of keys
+(`dotnet run -c Release --project benchmarks/MiniRedis.Benchmarks -- memory`):
+
+| Value | Bytes per key |
+|---|---:|
+| String, 8-byte value | 143 |
+| String, 64-byte value | 199 |
+| String, 64-byte value, with a TTL | 255 |
+| List, 10 items of 8 bytes | 607 |
+| Set, 10 members of 8 bytes | 879 |
+| Hash, 10 fields of 8 + 8 bytes | 1,351 |
+
+### 6.2 Where the bytes go (64-bit .NET)
+
+Every .NET array carries 24 bytes before its data: an object header, a type pointer and the length.
+Every object carries 16, and sizes are rounded up to 8 bytes.
+
+| Part | Bytes |
+|---|---:|
+| `Dictionary` entry (hash 4 + next 4 + key 8 + value reference 8) and its bucket slot (4) | 28 |
+| Key `byte[12]`: 24 + 12, rounded up | 40 |
+| `RedisString` object: 16 + buffer reference 8 + length 4, rounded up | 32 |
+| Value `byte[8]`: 24 + 8 | 32 |
+| **Sum** | **132** |
+
+The remaining ~11 bytes per key are unused dictionary capacity: the table grows to the next prime above
+double its size, so it is rarely full. With a 64-byte value, the value array grows by 56 bytes:
+132 + 56 = 188, against 199 measured.
+
+A **TTL** adds about 56 bytes: an entry in the `_expires` dictionary (28) and an entry in the expiry heap
+(key and deadline, 16), plus the unused capacity of both.
+
+The Phase 1 estimate (~115 bytes) forgot that the 24-byte array overhead applies **twice**, once for the key
+and once for the value.
+
+### 6.3 What this means
+
+- **Overhead dominates small values.** An 8-byte value costs 143 bytes, so 94% of the memory is bookkeeping.
+- **Small collections are the expensive case.** A 10-field hash is a full `Dictionary`, and every field and
+  value is its own array. Redis stores such a hash as one *listpack*: a single byte array with the fields
+  back to back (§2.5). That is the main memory gap between MiniRedis and Redis for small objects.
+- **Possible improvements (not implemented):**
+  - store the key's bytes inline with the value
+  - give small strings a compact encoding (like Redis `embstr`)
+  - give small hashes a listpack-style encoding
+
+  Each one trades code simplicity for memory.
+- **A comparison with Redis's `INFO memory` needs a real Redis**, which waits until Docker is available
+  (BENCHMARKS.md).

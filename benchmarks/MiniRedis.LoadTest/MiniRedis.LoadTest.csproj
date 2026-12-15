@@ -1,0 +1,10 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    A load generator that speaks RESP over TCP. It references NO MiniRedis project on purpose: it sees the server
+    as a black box, so the same tool can measure MiniRedis and real Redis.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+</Project>

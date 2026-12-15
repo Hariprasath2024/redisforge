@@ -1,0 +1,18 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+  <!-- BenchmarkDotNet micro-benchmarks. Always run in Release: dotnet run -c Release (see docs/BENCHMARKS.md). -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\MiniRedis.Core\MiniRedis.Core.csproj" />
+    <ProjectReference Include="..\..\src\MiniRedis.Persistence\MiniRedis.Persistence.csproj" />
+    <ProjectReference Include="..\..\src\MiniRedis.Protocol\MiniRedis.Protocol.csproj" />
+    <ProjectReference Include="..\..\src\MiniRedis.Server\MiniRedis.Server.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="BenchmarkDotNet" Version="0.15.8" />
+  </ItemGroup>
+</Project>
