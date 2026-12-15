@@ -148,5 +148,5 @@ Methodology and results: [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 | 5 | RESP protocol | ✅ Done |
 | 6 | Concurrency | ✅ Done |
 | 7 | Persistence | ✅ Done |
-| 8 | Benchmarks | 🚧 In progress |
+| 8 | Benchmarks | ✅ Done (some measurements deferred, see [BENCHMARKS.md](docs/BENCHMARKS.md) §9) |
 | 9 | Docker and docs | — |

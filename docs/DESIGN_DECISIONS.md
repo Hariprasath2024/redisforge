@@ -21,7 +21,7 @@ we add a new ADR that supersedes the old one instead of rewriting history.
 | 013 | Stateless, two-pass RESP request parser | Accepted |
 | 014 | Lock-based executor as a switchable comparison | Accepted (experiment) |
 | 015 | Snapshots: serialize on the executor, write in the background | Accepted |
-| 016 | One executor hand-off per pipelined batch | Implemented, throughput gain pending measurement |
+| 016 | One executor hand-off per pipelined batch | Accepted (throughput gain not yet measured) |
 
 ---
 

@@ -170,7 +170,10 @@ are valid regardless of power state.
 
 Where those bytes go is explained in DATABASE_INTERNALS.md §6.
 
-## 9. Pending measurements
+## 9. Deferred measurements
+
+Phase 8 closed without these. They are not measured, so no numbers are given for them. Batching (B) stays in
+the code: its correctness is covered by tests, but its speed gain is unproven.
 
 | Measurement | Needs |
 |---|---|
